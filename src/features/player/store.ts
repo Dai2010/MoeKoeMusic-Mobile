@@ -11,15 +11,26 @@ import { useSyncExternalStore } from 'react';
 
 import { sizedImage } from '@/lib/format';
 
+import { fetchPlaylistTracks } from '@/features/playlist/playlist-api';
+
 import { loadLyricLines } from './lyrics';
 import { resolveSongSource } from './song-url';
 import {
   clearStoredPlayerState,
+  readStoredPlayerQueue,
   readStoredPlayerState,
+  writeStoredPlayerQueue,
   writeStoredPlayerState,
   type PlayerSnapshot,
 } from './storage';
-import type { LyricLine, LyricsMode, LyricsStatus, PlayMode, PlayerTrack } from './types';
+import type {
+  LyricLine,
+  LyricsMode,
+  LyricsStatus,
+  PlayMode,
+  PlayerQueueSource,
+  PlayerTrack,
+} from './types';
 
 export type PlayerState = {
   queue: PlayerTrack[];
@@ -106,19 +117,68 @@ let queueGeneration = 0;
 // 当前曲目是否已经加载到原生播放器（启动恢复的曲目为 false，首次播放再解析地址）。
 let currentTrackLoaded = false;
 let persistTimer: ReturnType<typeof setTimeout> | null = null;
+let queuePersistTimer: ReturnType<typeof setTimeout> | null = null;
+let queueDirty = false;
+let queueSource: PlayerQueueSource | null = null;
 let lastPersistAt = 0;
 let appStateWatched = false;
 let hydratePromise: Promise<void> | null = null;
 const PERSIST_INTERVAL_MS = 4000;
+const MAX_PLAYLIST_REFRESH_PAGES = 80;
 
 function buildSnapshot(): PlayerSnapshot | null {
-  const { track, mode, lyricsMode } = playerStore.getState();
+  const { track, mode, lyricsMode, index } = playerStore.getState();
   if (!track) {
     return null;
   }
 
   const { positionMs, durationMs } = progressStore.getState();
-  return { track, mode, lyricsMode, positionMs, durationMs };
+  return {
+    track,
+    mode,
+    lyricsMode,
+    positionMs,
+    durationMs,
+    queueIndex: index,
+    source: queueSource,
+  };
+}
+
+function persistQueueNow() {
+  if (queuePersistTimer) {
+    clearTimeout(queuePersistTimer);
+    queuePersistTimer = null;
+  }
+  if (!queueDirty) {
+    return;
+  }
+
+  const { queue } = playerStore.getState();
+  if (!queue.length) {
+    return;
+  }
+
+  queueDirty = false;
+  void writeStoredPlayerQueue({ tracks: queue });
+}
+
+function scheduleQueuePersist(delay = 500) {
+  queueDirty = true;
+  if (queuePersistTimer) {
+    clearTimeout(queuePersistTimer);
+  }
+  queuePersistTimer = setTimeout(() => {
+    queuePersistTimer = null;
+    persistQueueNow();
+  }, delay);
+}
+
+/** 用户手动改动队列后，它不再等价于原线上歌单，按临时队列原样恢复。 */
+function markQueueCustomized() {
+  if (queueSource) {
+    queueSource = null;
+    schedulePersist(400);
+  }
 }
 
 function persistNow() {
@@ -134,6 +194,7 @@ function persistNow() {
 
   lastPersistAt = Date.now();
   void writeStoredPlayerState(snapshot);
+  persistQueueNow();
 }
 
 function schedulePersist(delay = 700) {
@@ -165,6 +226,18 @@ function isPlayMode(value: unknown): value is PlayMode {
 
 function isLyricsMode(value: unknown): value is LyricsMode {
   return value === 'translation' || value === 'romanization';
+}
+
+function normalizeQueueSource(value: unknown): PlayerQueueSource | null {
+  if (!value || typeof value !== 'object') {
+    return null;
+  }
+
+  const record = value as Record<string, unknown>;
+  if (record.type === 'playlist' && typeof record.id === 'string' && record.id) {
+    return { type: 'playlist', id: record.id };
+  }
+  return null;
 }
 
 function normalizeStoredTrack(value: unknown): PlayerTrack | null {
@@ -201,6 +274,92 @@ function normalizeStoredTrack(value: unknown): PlayerTrack | null {
   return track;
 }
 
+/** 启动恢复后重新拉取歌单最新曲目，保留当前歌曲与播放进度。 */
+async function refreshPlaylistQueue(
+  source: PlayerQueueSource,
+  generation: number
+): Promise<void> {
+  try {
+    const tracks: PlayerTrack[] = [];
+    const seen = new Set<string>();
+    let dryPages = 0;
+
+    for (let page = 1; page <= MAX_PLAYLIST_REFRESH_PAGES; page += 1) {
+      if (
+        queueGeneration !== generation ||
+        queueSource?.type !== 'playlist' ||
+        queueSource.id !== source.id
+      ) {
+        return;
+      }
+
+      const result = await fetchPlaylistTracks(source.id, page);
+      if (queueGeneration !== generation) {
+        return;
+      }
+
+      let fresh = 0;
+      for (const item of result.tracks) {
+        if (!item.hash || seen.has(item.hash)) {
+          continue;
+        }
+        seen.add(item.hash);
+        tracks.push(item);
+        fresh += 1;
+      }
+
+      if (!result.tracks.length || !result.hasMore) {
+        break;
+      }
+      if (fresh === 0) {
+        dryPages += 1;
+        if (dryPages >= 2) {
+          break;
+        }
+      } else {
+        dryPages = 0;
+      }
+    }
+
+    if (
+      !tracks.length ||
+      queueGeneration !== generation ||
+      queueSource?.type !== 'playlist' ||
+      queueSource.id !== source.id
+    ) {
+      return;
+    }
+
+    const state = playerStore.getState();
+    const currentTrack = state.track;
+    if (!currentTrack) {
+      return;
+    }
+
+    let nextQueue = tracks;
+    let nextIndex = tracks.findIndex((item) => item.hash === currentTrack.hash);
+    if (nextIndex < 0) {
+      const insertAt = Math.min(Math.max(state.index, 0), tracks.length);
+      nextQueue = [...tracks.slice(0, insertAt), currentTrack, ...tracks.slice(insertAt)];
+      nextIndex = insertAt;
+    }
+
+    const changed =
+      nextIndex !== state.index ||
+      nextQueue.length !== state.queue.length ||
+      nextQueue.some((item, itemIndex) => item.hash !== state.queue[itemIndex]?.hash);
+    if (!changed) {
+      return;
+    }
+
+    playerStore.setState({ queue: nextQueue, index: nextIndex });
+    scheduleQueuePersist(400);
+    schedulePersist(400);
+  } catch {
+    // 拉取失败时保留本地保存的队列快照。
+  }
+}
+
 /** 根布局启动时调用一次：恢复上次退出时的队列与进度（暂停态），迷你播放器保持可见。 */
 export function hydratePlayer(): Promise<void> {
   if (!hydratePromise) {
@@ -225,6 +384,31 @@ export function hydratePlayer(): Promise<void> {
         return;
       }
 
+      const storedQueue = await readStoredPlayerQueue();
+      let queue = Array.isArray(storedQueue?.tracks)
+        ? storedQueue.tracks
+            .map(normalizeStoredTrack)
+            .filter((item): item is PlayerTrack => Boolean(item))
+        : [];
+      let index =
+        typeof stored.queueIndex === 'number' && Number.isFinite(stored.queueIndex)
+          ? Math.trunc(stored.queueIndex)
+          : -1;
+      if (index < 0 || index >= queue.length || queue[index]?.hash !== track.hash) {
+        index = queue.findIndex((item) => item.hash === track.hash);
+      }
+      if (!queue.length) {
+        queue = [track];
+        index = 0;
+      } else if (index < 0) {
+        const insertAt =
+          typeof stored.queueIndex === 'number' && Number.isFinite(stored.queueIndex)
+            ? Math.min(Math.max(Math.trunc(stored.queueIndex), 0), queue.length)
+            : 0;
+        queue = [...queue.slice(0, insertAt), track, ...queue.slice(insertAt)];
+        index = insertAt;
+      }
+
       const durationMs =
         Math.max(0, Number(stored.durationMs) || 0) || track.durationMs || 0;
       let positionMs = Math.max(0, Number(stored.positionMs) || 0);
@@ -236,9 +420,12 @@ export function hydratePlayer(): Promise<void> {
       }
 
       currentTrackLoaded = false;
+      queueSource = normalizeQueueSource(stored.source);
+      queueDirty = false;
+      const generation = ++queueGeneration;
       playerStore.setState({
-        queue: [track],
-        index: 0,
+        queue,
+        index,
         track,
         playing: false,
         buffering: false,
@@ -248,6 +435,10 @@ export function hydratePlayer(): Promise<void> {
         lyricsMode: isLyricsMode(stored.lyricsMode) ? stored.lyricsMode : 'translation',
       });
       progressStore.setState({ positionMs, durationMs });
+
+      if (queueSource?.type === 'playlist') {
+        void refreshPlaylistQueue(queueSource, generation);
+      }
     })().catch(() => undefined);
   }
   return hydratePromise;
@@ -494,7 +685,11 @@ export const playerActions = {
    * 返回本次队列的 generation，供 appendTracks 后台补齐时校验队列未被替换；
    * 无可播曲目时返回 null。
    */
-  async playTracks(tracks: PlayerTrack[], startIndex = 0): Promise<number | null> {
+  async playTracks(
+    tracks: PlayerTrack[],
+    startIndex = 0,
+    source?: PlayerQueueSource | null
+  ): Promise<number | null> {
     const playable = tracks.filter((track) => track.hash);
     if (!playable.length) {
       return null;
@@ -507,8 +702,11 @@ export const playerActions = {
     );
 
     failStreak = 0;
+    queueSource = source ?? null;
     const generation = ++queueGeneration;
     playerStore.setState({ queue: playable });
+    scheduleQueuePersist(400);
+    schedulePersist(400);
     await loadTrackAt(index);
     return generation;
   },
@@ -531,6 +729,7 @@ export const playerActions = {
     const fresh = tracks.filter((track) => track.hash && !seen.has(track.hash));
     if (fresh.length) {
       playerStore.setState({ queue: [...queue, ...fresh] });
+      scheduleQueuePersist(600);
       schedulePersist(600);
     }
 
@@ -554,7 +753,9 @@ export const playerActions = {
     const nextQueue = [...queue];
     nextQueue.splice(index + 1, 0, track);
     failStreak = 0;
+    markQueueCustomized();
     playerStore.setState({ queue: nextQueue });
+    scheduleQueuePersist(400);
     await loadTrackAt(index + 1);
   },
 
@@ -658,8 +859,10 @@ export const playerActions = {
       return;
     }
 
+    markQueueCustomized();
     if (index === currentIndex) {
       playerStore.setState({ queue: nextQueue });
+      scheduleQueuePersist(400);
       void loadTrackAt(Math.min(index, nextQueue.length - 1));
       return;
     }
@@ -668,6 +871,7 @@ export const playerActions = {
       queue: nextQueue,
       index: index < currentIndex ? currentIndex - 1 : currentIndex,
     });
+    scheduleQueuePersist(400);
     schedulePersist(400);
   },
 
@@ -684,10 +888,12 @@ export const playerActions = {
     }
 
     const nextIndex = order.indexOf(index);
+    markQueueCustomized();
     playerStore.setState({
       queue: nextQueue,
       index: nextIndex >= 0 ? nextIndex : index,
     });
+    scheduleQueuePersist(400);
     schedulePersist(400);
   },
 
@@ -703,6 +909,12 @@ export const playerActions = {
       clearTimeout(persistTimer);
       persistTimer = null;
     }
+    if (queuePersistTimer) {
+      clearTimeout(queuePersistTimer);
+      queuePersistTimer = null;
+    }
+    queueSource = null;
+    queueDirty = false;
 
     audioPlayer?.pause();
     audioPlayer?.clearLockScreenControls();

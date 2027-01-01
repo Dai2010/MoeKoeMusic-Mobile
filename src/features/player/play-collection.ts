@@ -1,5 +1,5 @@
 import { isCurrentQueueGeneration, playerActions } from './store';
-import type { PlayerTrack } from './types';
+import type { PlayerQueueSource, PlayerTrack } from './types';
 
 type CollectionPage = {
   tracks: PlayerTrack[];
@@ -17,6 +17,8 @@ type PlayCollectionOptions = {
   hasMore: boolean;
   /** 按页拉取曲目，与列表分页共用同一口径（同 pagesize、同排序）。 */
   loadPage: (page: number) => Promise<CollectionPage>;
+  /** 队列来源；playlist 来源会在下次启动时重新同步最新歌单曲目。 */
+  source?: PlayerQueueSource;
 };
 
 // 后台补齐的兜底上限，防止接口 hasMore 口径异常时无限翻页；
@@ -31,9 +33,9 @@ let fillToken = 0;
  * 顺序与列表一致；用户中途另起新队列（播别的歌单/插播/清空）时自动停止补齐。
  */
 export async function playCollection(options: PlayCollectionOptions): Promise<void> {
-  const { tracks, startIndex = 0, loadedPage, hasMore, loadPage } = options;
+  const { tracks, startIndex = 0, loadedPage, hasMore, loadPage, source } = options;
 
-  const generation = await playerActions.playTracks(tracks, startIndex);
+  const generation = await playerActions.playTracks(tracks, startIndex, source);
   if (generation === null || !hasMore) {
     return;
   }

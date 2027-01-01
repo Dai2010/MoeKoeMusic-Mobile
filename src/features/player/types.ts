@@ -19,6 +19,12 @@ export type PlayerTrack = {
 
 export type PlayMode = 'sequence' | 'shuffle' | 'single';
 
+/** 当前播放队列的来源；playlist 来源在启动恢复后会重新拉取最新曲目。 */
+export type PlayerQueueSource = {
+  type: 'playlist';
+  id: string;
+};
+
 export type LyricCharacter = {
   text: string;
   startMs: number;

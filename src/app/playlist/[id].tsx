@@ -138,6 +138,7 @@ export default function PlaylistScreen() {
       loadedPage: state.page,
       hasMore: state.hasMore,
       loadPage: (page) => fetchPlaylistTracks(playlistId, page),
+      source: playlistId ? { type: 'playlist', id: playlistId } : undefined,
     });
   }
 
