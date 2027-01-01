@@ -12,7 +12,7 @@ import { sizedImage } from '@/lib/format';
 
 import { loadLyricLines } from './lyrics';
 import { resolveSongSource } from './song-url';
-import type { LyricLine, LyricsStatus, PlayMode, PlayerTrack } from './types';
+import type { LyricLine, LyricsMode, LyricsStatus, PlayMode, PlayerTrack } from './types';
 
 export type PlayerState = {
   queue: PlayerTrack[];
@@ -25,6 +25,8 @@ export type PlayerState = {
   error: string;
   lyrics: LyricLine[];
   lyricsStatus: LyricsStatus;
+  /** 歌词副行显示偏好：翻译或音译（罗马音）。主界面迷你歌词与歌词页共用。 */
+  lyricsMode: LyricsMode;
 };
 
 export type ProgressState = {
@@ -43,6 +45,7 @@ const INITIAL_PLAYER_STATE: PlayerState = {
   error: '',
   lyrics: [],
   lyricsStatus: 'idle',
+  lyricsMode: 'translation',
 };
 
 const INITIAL_PROGRESS_STATE: ProgressState = {
@@ -425,6 +428,10 @@ export const playerActions = {
     playerStore.setState({ mode });
   },
 
+  setLyricsMode(lyricsMode: LyricsMode) {
+    playerStore.setState({ lyricsMode });
+  },
+
   cycleMode() {
     const { mode } = playerStore.getState();
     const order: PlayMode[] = ['sequence', 'shuffle', 'single'];
@@ -499,6 +506,7 @@ export const playerActions = {
     playerStore.setState({
       ...INITIAL_PLAYER_STATE,
       mode: playerStore.getState().mode,
+      lyricsMode: playerStore.getState().lyricsMode,
     });
     progressStore.setState(INITIAL_PROGRESS_STATE);
   },

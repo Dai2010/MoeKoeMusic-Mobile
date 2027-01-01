@@ -2,7 +2,7 @@ import { Buffer } from 'buffer';
 
 import { mobileApi } from '@/lib/kugou-api';
 
-import type { LyricCharacter, LyricLine, PlayerTrack } from './types';
+import type { LyricCharacter, LyricLine, LyricsMode, PlayerTrack } from './types';
 
 type UnknownRecord = Record<string, unknown>;
 
@@ -208,6 +208,19 @@ export async function loadLyricLines(track: PlayerTrack): Promise<LyricLine[]> {
   }
 
   return parseKrc(content);
+}
+
+/** 只有同时具备翻译和音译时才允许按用户偏好切换，否则自动使用唯一可用的那种。 */
+export function resolveLyricsMode(lines: LyricLine[], preferred: LyricsMode): LyricsMode {
+  const hasTranslation = lines.some((line) => line.translated);
+  const hasRomanization = lines.some((line) => line.romanized);
+  if (hasTranslation && hasRomanization) {
+    return preferred;
+  }
+  if (hasRomanization && !hasTranslation) {
+    return 'romanization';
+  }
+  return 'translation';
 }
 
 export function findActiveLyricIndex(lines: LyricLine[], positionMs: number): number {

@@ -24,6 +24,7 @@ import { Slider, Spinner, Text, View, XStack, YStack } from 'tamagui';
 
 import { Artwork } from '@/components/ui/artwork';
 import { CommentSheet } from '@/components/ui/comment-sheet';
+import { InlineLyrics } from '@/components/ui/inline-lyrics';
 import { LyricsView } from '@/components/ui/lyrics-view';
 import { QueueSheet } from '@/components/ui/queue-sheet';
 import { showToast, ToastHost } from '@/components/ui/toast';
@@ -157,7 +158,8 @@ export default function PlayerScreen() {
   const [lyricsMounted, setLyricsMounted] = useState(false);
   const pagerRef = useRef<ScrollView>(null);
 
-  const { track, playing, loading, buffering, mode, error, lyrics, lyricsStatus } = player;
+  const { track, playing, loading, buffering, mode, error, lyrics, lyricsStatus, lyricsMode } =
+    player;
   const liked = useIsLiked(track?.hash);
 
   useEffect(() => {
@@ -171,10 +173,16 @@ export default function PlayerScreen() {
   }, []);
 
   useEffect(() => {
+    if (track?.hash) {
+      void playerActions.loadLyrics();
+    }
+  }, [track?.hash]);
+
+  useEffect(() => {
     if (pageIndex === 1) {
       void playerActions.loadLyrics();
     }
-  }, [pageIndex, track?.hash]);
+  }, [pageIndex]);
 
   useEffect(() => {
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -201,7 +209,12 @@ export default function PlayerScreen() {
   }
 
   const compact = height < 700;
-  const discSize = Math.min(width - 104, compact ? 236 : 300);
+  const discSize = Math.min(
+    width - 104,
+    compact ? 200 : 300,
+    Math.max(150, height - (compact ? 470 : 560))
+  );
+  const lyricsWidth = Math.min(width - 24, discSize + 32);
   const busy = loading || buffering;
 
   function handlePagerScroll(event: NativeSyntheticEvent<NativeScrollEvent>) {
@@ -214,6 +227,11 @@ export default function PlayerScreen() {
   const handleSeekLine = useCallback((line: { timeMs: number }) => {
     playerActions.seekToMs(line.timeMs);
   }, []);
+
+  const openLyricsPage = useCallback(() => {
+    pagerRef.current?.scrollTo({ x: width, animated: true });
+    setPageIndex(1);
+  }, [width]);
 
   if (!track) {
     return (
@@ -294,7 +312,7 @@ export default function PlayerScreen() {
           showsHorizontalScrollIndicator={false}
           onMomentumScrollEnd={handlePagerScroll}
           style={{ flex: 1 }}>
-          <YStack width={width} alignItems="center" justifyContent="center" gap={compact ? 20 : 30}>
+          <YStack width={width} alignItems="center" justifyContent="center" gap={compact ? 10 : 18}>
             <SpinningDisc coverUrl={track.coverUrl} playing={playing} size={discSize} />
 
             <YStack alignItems="center" gap={7} paddingHorizontal={40} maxWidth={560}>
@@ -325,6 +343,15 @@ export default function PlayerScreen() {
                 </XStack>
               ) : null}
             </YStack>
+
+            <InlineLyrics
+              lines={lyrics}
+              status={lyricsStatus}
+              mode={lyricsMode}
+              width={lyricsWidth}
+              height={compact ? 76 : 96}
+              onPress={openLyricsPage}
+            />
           </YStack>
 
           <YStack width={width} paddingTop={8}>

@@ -5,8 +5,8 @@ import { memo, useCallback, useEffect, useRef, useState, type ComponentProps } f
 import { ScrollView, StyleSheet, type LayoutChangeEvent } from 'react-native';
 import { Spinner, Text, XStack, YStack } from 'tamagui';
 
-import { findActiveLyricIndex } from '@/features/player/lyrics';
-import { usePlayer, usePlayerProgressSelector } from '@/features/player/store';
+import { findActiveLyricIndex, resolveLyricsMode } from '@/features/player/lyrics';
+import { playerActions, usePlayer, usePlayerProgressSelector } from '@/features/player/store';
 import type { LyricCharacter, LyricLine, LyricsMode, LyricsStatus } from '@/features/player/types';
 import { usePalette } from '@/hooks/use-palette';
 
@@ -200,7 +200,7 @@ export function LyricsView({ lines, status, onSeekLine, onRetry }: LyricsViewPro
   const lineOffsets = useRef<number[]>([]);
   const userScrollUntil = useRef(0);
   const [viewportHeight, setViewportHeight] = useState(0);
-  const [lyricsMode, setLyricsMode] = useState<LyricsMode>('translation');
+  const { lyricsMode } = usePlayer();
   const activeIndex = usePlayerProgressSelector(({ positionMs }) =>
     findActiveLyricIndex(lines, positionMs + LYRIC_OFFSET_MS)
   );
@@ -275,11 +275,7 @@ export function LyricsView({ lines, status, onSeekLine, onRetry }: LyricsViewPro
   const hasTranslation = lines.some((line) => line.translated);
   const hasRomanization = lines.some((line) => line.romanized);
   const canSwitchMode = hasTranslation && hasRomanization;
-  const activeMode: LyricsMode = canSwitchMode
-    ? lyricsMode
-    : hasRomanization && !hasTranslation
-      ? 'romanization'
-      : 'translation';
+  const activeMode = resolveLyricsMode(lines, lyricsMode);
 
   return (
     <YStack flex={1}>
@@ -337,7 +333,9 @@ export function LyricsView({ lines, status, onSeekLine, onRetry }: LyricsViewPro
           borderColor={palette.accentBorder}
           transition="quickest"
           pressStyle={{ opacity: 0.7, scale: 0.97 }}
-          onPress={() => setLyricsMode(activeMode === 'translation' ? 'romanization' : 'translation')}>
+          onPress={() =>
+            playerActions.setLyricsMode(activeMode === 'translation' ? 'romanization' : 'translation')
+          }>
           <Ionicons name="language-outline" size={13} color={palette.accent} />
           <Text color={palette.accent} fontSize={12.5} fontWeight="700">
             {activeMode === 'translation' ? '翻译' : '音译'}
