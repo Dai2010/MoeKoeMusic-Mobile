@@ -450,6 +450,25 @@ export const playerActions = {
     });
   },
 
+  /** 按 order（目标槽位 -> 原队列下标）重排队列，并让当前曲目索引跟随原曲目。 */
+  reorderQueue(order: number[]) {
+    const { queue, index } = playerStore.getState();
+    if (order.length !== queue.length) {
+      return;
+    }
+
+    const nextQueue = order.map((sourceIndex) => queue[sourceIndex]);
+    if (nextQueue.some((track) => !track)) {
+      return;
+    }
+
+    const nextIndex = order.indexOf(index);
+    playerStore.setState({
+      queue: nextQueue,
+      index: nextIndex >= 0 ? nextIndex : index,
+    });
+  },
+
   clearQueue() {
     loadSequence += 1;
     queueGeneration += 1;
