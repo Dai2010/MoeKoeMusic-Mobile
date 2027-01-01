@@ -469,18 +469,9 @@ export default function MeScreen() {
                       transition="quickest"
                       pressStyle={stat.onPress ? { opacity: 0.65, scale: 0.98 } : undefined}
                       onPress={stat.onPress}>
-                      <XStack alignItems="center" gap={2}>
-                        <Text color={palette.text} fontSize={15} fontWeight="700">
-                          {stat.value}
-                        </Text>
-                        {stat.onPress ? (
-                          <Ionicons
-                            name="chevron-forward"
-                            size={12}
-                            color={palette.textTertiary}
-                          />
-                        ) : null}
-                      </XStack>
+                      <Text color={palette.text} fontSize={15} fontWeight="700">
+                        {stat.value}
+                      </Text>
                       <Text color={palette.textTertiary} fontSize={11.5}>
                         {stat.label}
                       </Text>

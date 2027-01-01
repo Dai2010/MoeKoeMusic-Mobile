@@ -157,7 +157,6 @@ export default function PlayerScreen() {
   const [commentsOpen, setCommentsOpen] = useState(false);
   const [likeBusy, setLikeBusy] = useState(false);
   const [artistSheetOpen, setArtistSheetOpen] = useState(false);
-  const [artistWidth, setArtistWidth] = useState(0);
   const [lyricsMounted, setLyricsMounted] = useState(false);
   const pagerRef = useRef<ScrollView>(null);
 
@@ -239,8 +238,6 @@ export default function PlayerScreen() {
   const artistLabel = track?.artist?.trim() || '未知歌手';
   const canOpenArtist = Boolean(track?.artist?.trim()) && artistLabel !== '未知歌手';
   const artistMaxWidth = Math.min(width - 96, 360);
-  const artistScrollWidth =
-    artistWidth > 0 ? Math.min(artistWidth, artistMaxWidth) : artistMaxWidth;
 
   if (!track) {
     return (
@@ -333,43 +330,24 @@ export default function PlayerScreen() {
                 numberOfLines={1}>
                 {track.title}
               </Text>
-              <XStack
-                alignItems="center"
-                justifyContent="center"
-                gap={3}
-                maxWidth={width - 48}>
-                <ScrollView
-                  key={`${track.hash}-${artistLabel}`}
-                  horizontal
-                  scrollEnabled={artistWidth > artistMaxWidth + 1}
-                  showsHorizontalScrollIndicator={false}
-                  bounces={false}
-                  overScrollMode="never"
-                  nestedScrollEnabled
-                  style={{ width: artistScrollWidth }}
-                  onContentSizeChange={(contentWidth) => {
-                    const next = Math.ceil(contentWidth);
-                    setArtistWidth((current) => (Math.abs(current - next) > 1 ? next : current));
-                  }}>
-                  <Text
-                    color={palette.textSecondary}
-                    fontSize={14}
-                    flexShrink={0}
-                    suppressHighlighting
-                    onPress={canOpenArtist ? () => setArtistSheetOpen(true) : undefined}>
-                    {artistLabel}
-                  </Text>
-                </ScrollView>
-                {canOpenArtist ? (
-                  <XStack
-                    padding={2}
-                    transition="quickest"
-                    pressStyle={{ opacity: 0.6 }}
-                    onPress={() => setArtistSheetOpen(true)}>
-                    <Ionicons name="chevron-forward" size={13} color={palette.textSecondary} />
-                  </XStack>
-                ) : null}
-              </XStack>
+              <ScrollView
+                key={`${track.hash}-${artistLabel}`}
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                bounces={false}
+                overScrollMode="never"
+                nestedScrollEnabled
+                style={{ width: artistMaxWidth, flexGrow: 0 }}
+                contentContainerStyle={{ flexGrow: 1, justifyContent: 'center' }}>
+                <Text
+                  color={palette.textSecondary}
+                  fontSize={14}
+                  flexShrink={0}
+                  suppressHighlighting
+                  onPress={canOpenArtist ? () => setArtistSheetOpen(true) : undefined}>
+                  {artistLabel}
+                </Text>
+              </ScrollView>
               {error ? (
                 <XStack
                   alignItems="center"
