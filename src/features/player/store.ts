@@ -94,8 +94,8 @@ let advanceTimer: ReturnType<typeof setTimeout> | null = null;
 // 每次“建立新队列”都会自增；后台补齐歌单剩余曲目时靠它判断队列是否已被替换。
 let queueGeneration = 0;
 
-// expo-audio 单 player 的锁屏/通知栏没有上一首/下一首命令(原生侧明确移除),
-// 只有 播放暂停+进度条+±10 秒;切歌按钮需迁移原生队列(AudioPlaylist),暂不做。
+// 通知栏键位与 VLC 对齐：上一首 / 快退10秒 / 播放暂停 / 快进10秒 / 下一首。
+// 上一首、下一首由 scripts/patch-expo-audio.mjs 打在 expo-audio 的原生补丁转发回来。
 const LOCK_SCREEN_OPTIONS: AudioLockScreenOptions = {
   showSeekForward: true,
   showSeekBackward: true,
@@ -117,6 +117,14 @@ function ensureAudioPlayer(): AudioPlayer {
 
   audioPlayer = createAudioPlayer(null, { updateInterval: 500 });
   audioPlayer.addListener('playbackStatusUpdate', handlePlaybackStatus);
+  (
+    audioPlayer as unknown as {
+      addListener: (
+        eventName: string,
+        listener: (payload: Record<string, unknown>) => void
+      ) => unknown;
+    }
+  ).addListener('lockScreenCommand', handleLockScreenCommand);
   void setAudioModeAsync({
     playsInSilentMode: true,
     shouldPlayInBackground: true,
@@ -142,6 +150,15 @@ function handlePlaybackStatus(status: AudioStatus) {
 
   if (status.didJustFinish) {
     handleTrackFinished();
+  }
+}
+
+function handleLockScreenCommand(event: Record<string, unknown>) {
+  const command = typeof event.command === 'string' ? event.command : '';
+  if (command === 'next') {
+    void skip(1);
+  } else if (command === 'previous') {
+    void skip(-1);
   }
 }
 

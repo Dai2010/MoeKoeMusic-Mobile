@@ -20,6 +20,7 @@ import {
   fetchSongComments,
   sendFloorReply,
   sendSongComment,
+  type CommentImage,
   type SongComment,
 } from '@/features/comments/comment-api';
 import type { PlayerTrack } from '@/features/player/types';
@@ -74,7 +75,15 @@ function CommentAvatar({ uri, size = 36 }: { uri: string | null; size?: number }
   );
 }
 
-function CommentRow({ item, onReply }: { item: SongComment; onReply?: (comment: SongComment) => void }) {
+function CommentRow({
+  item,
+  onReply,
+  onImagePress,
+}: {
+  item: SongComment;
+  onReply?: (comment: SongComment) => void;
+  onImagePress?: (images: CommentImage[], index: number) => void;
+}) {
   const palette = usePalette();
 
   return (
@@ -99,16 +108,23 @@ function CommentRow({ item, onReply }: { item: SongComment; onReply?: (comment: 
         {item.images.length ? (
           <XStack flexWrap="wrap" gap={6} marginTop={2}>
             {item.images.map((image, index) => (
-              <RNView
+              <XStack
                 key={`${image.url}-${index}`}
-                style={[styles.commentImage, { backgroundColor: palette.cardAlt }]}>
+                width={78}
+                height={78}
+                borderRadius={10}
+                overflow="hidden"
+                backgroundColor={palette.cardAlt}
+                transition="quickest"
+                pressStyle={{ opacity: 0.75, scale: 0.97 }}
+                onPress={() => onImagePress?.(item.images, index)}>
                 <Image
                   source={{ uri: image.url }}
                   style={StyleSheet.absoluteFill}
                   contentFit="cover"
                   transition={150}
                 />
-              </RNView>
+              </XStack>
             ))}
           </XStack>
         ) : null}
@@ -175,7 +191,7 @@ export function CommentSheet({ open, onOpenChange, track }: CommentSheetProps) {
   const palette = usePalette();
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { height } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
   const mixsongid = track?.albumAudioId ?? '';
   const frameHeight = Math.min(height * 0.82, 760);
   const bottomPadding = Math.max(insets.bottom, 12) + 4;
@@ -202,6 +218,10 @@ export function CommentSheet({ open, onOpenChange, track }: CommentSheetProps) {
 
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
+  const [imageViewer, setImageViewer] = useState<{ images: CommentImage[]; index: number } | null>(
+    null
+  );
+  const [viewerIndex, setViewerIndex] = useState(0);
   const replySeqRef = useRef(0);
 
   const openKey = open ? `${track?.hash ?? ''}|${mixsongid}` : '';
@@ -209,6 +229,8 @@ export function CommentSheet({ open, onOpenChange, track }: CommentSheetProps) {
     setSessionKey(openKey);
     if (openKey) {
       setLoggedIn(isLoggedIn());
+      setImageViewer(null);
+      setViewerIndex(0);
       setReplyTarget(null);
       setReplies([]);
       setReplyPage(1);
@@ -468,6 +490,11 @@ export function CommentSheet({ open, onOpenChange, track }: CommentSheetProps) {
     }
   }
 
+  function openImage(images: CommentImage[], index: number) {
+    setImageViewer({ images, index });
+    setViewerIndex(index);
+  }
+
   const headerSubtitle = replyTarget
     ? `回复 @${replyTarget.userName}`
     : total > 0
@@ -482,6 +509,10 @@ export function CommentSheet({ open, onOpenChange, track }: CommentSheetProps) {
       navigationBarTranslucent
       animationType="none"
       onRequestClose={() => {
+        if (imageViewer) {
+          setImageViewer(null);
+          return;
+        }
         if (replyTarget) {
           closeReplies();
           return;
@@ -624,7 +655,7 @@ export function CommentSheet({ open, onOpenChange, track }: CommentSheetProps) {
                         </Text>
                       ) : null
                     }
-                    renderItem={({ item }) => <CommentRow item={item} />}
+                    renderItem={({ item }) => <CommentRow item={item} onImagePress={openImage} />}
                   />
                 )
               ) : status === 'loading' || status === 'idle' ? (
@@ -663,7 +694,9 @@ export function CommentSheet({ open, onOpenChange, track }: CommentSheetProps) {
                       </Text>
                     ) : null
                   }
-                  renderItem={({ item }) => <CommentRow item={item} onReply={openReplies} />}
+                  renderItem={({ item }) => (
+                    <CommentRow item={item} onReply={openReplies} onImagePress={openImage} />
+                  )}
                 />
               )}
             </YStack>
@@ -746,16 +779,103 @@ export function CommentSheet({ open, onOpenChange, track }: CommentSheetProps) {
           </YStack>
         </Sheet.Frame>
       </Sheet>
+      {imageViewer ? (
+        <RNView style={styles.viewerOverlay}>
+          <FlatList
+            data={imageViewer.images}
+            keyExtractor={(image, index) => `${image.url}-${index}`}
+            horizontal
+            pagingEnabled
+            showsHorizontalScrollIndicator={false}
+            initialScrollIndex={imageViewer.index}
+            getItemLayout={(_, index) => ({
+              length: Math.max(width, 1),
+              offset: Math.max(width, 1) * index,
+              index,
+            })}
+            onMomentumScrollEnd={(event) => {
+              const nextIndex = Math.round(
+                event.nativeEvent.contentOffset.x / Math.max(width, 1)
+              );
+              setViewerIndex(
+                Math.max(0, Math.min(imageViewer.images.length - 1, nextIndex))
+              );
+            }}
+            renderItem={({ item: image }) => (
+              <XStack
+                width={width}
+                height={height}
+                alignItems="center"
+                justifyContent="center"
+                onPress={() => setImageViewer(null)}>
+                <Image
+                  source={{ uri: image.url }}
+                  style={{ width, height }}
+                  contentFit="contain"
+                  transition={150}
+                />
+              </XStack>
+            )}
+          />
+          <RNView
+            pointerEvents="box-none"
+            style={[styles.viewerTopBar, { paddingTop: insets.top + 10 }]}>
+            <RNView pointerEvents="none">
+              {imageViewer.images.length > 1 ? (
+                <RNView
+                  style={{
+                    paddingHorizontal: 10,
+                    paddingVertical: 5,
+                    borderRadius: 999,
+                    backgroundColor: 'rgba(0, 0, 0, 0.45)',
+                  }}>
+                  <Text color="#FFFFFF" fontSize={13} fontWeight="600">
+                    {viewerIndex + 1} / {imageViewer.images.length}
+                  </Text>
+                </RNView>
+              ) : (
+                <RNView />
+              )}
+            </RNView>
+            <XStack
+              width={38}
+              height={38}
+              borderRadius={19}
+              alignItems="center"
+              justifyContent="center"
+              backgroundColor="rgba(255, 255, 255, 0.16)"
+              transition="quickest"
+              pressStyle={{ opacity: 0.65, scale: 0.94 }}
+              onPress={() => setImageViewer(null)}>
+              <Ionicons name="close" size={20} color="#FFFFFF" />
+            </XStack>
+          </RNView>
+        </RNView>
+      ) : null}
     </Modal>
   );
 }
 
 const styles = StyleSheet.create({
-  commentImage: {
-    width: 78,
-    height: 78,
-    borderRadius: 10,
-    overflow: 'hidden',
+  viewerOverlay: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    backgroundColor: 'rgba(0, 0, 0, 0.96)',
+    zIndex: 200000,
+    elevation: 40,
+  },
+  viewerTopBar: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
   },
   composerInput: {
     flex: 1,
