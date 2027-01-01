@@ -4,8 +4,8 @@ import { useEffect } from 'react';
 import { StyleSheet } from 'react-native';
 import Animated, {
   Easing,
-  FadeInDown,
-  FadeOutDown,
+  FadeIn,
+  FadeOut,
   cancelAnimation,
   useAnimatedStyle,
   useSharedValue,
@@ -86,7 +86,7 @@ export function MiniPlayer() {
   }
 
   return (
-    <Animated.View entering={FadeInDown.duration(260)} exiting={FadeOutDown.duration(200)}>
+    <Animated.View entering={FadeIn.duration(220)} exiting={FadeOut.duration(160)}>
       <XStack
         height={MINI_PLAYER_HEIGHT}
         alignItems="center"
