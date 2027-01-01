@@ -2,7 +2,7 @@ import { Buffer } from 'buffer';
 
 import { mobileApi } from '@/lib/kugou-api';
 
-import type { LyricLine, PlayerTrack } from './types';
+import type { LyricCharacter, LyricLine, PlayerTrack } from './types';
 
 type UnknownRecord = Record<string, unknown>;
 
@@ -18,8 +18,9 @@ function toRecords(value: unknown): UnknownRecord[] {
   return value.filter((item): item is UnknownRecord => Boolean(item) && typeof item === 'object');
 }
 
-const KRC_LINE = /^\[(\d+),\d+\](.*)$/;
+const KRC_LINE = /^\[(\d+),(\d+)\](.*)$/;
 const KRC_WORD = /<\d+,\d+,\d+>/g;
+const KRC_WORD_TOKEN = /<(\d+),(\d+),\d+>([^<]+)/g;
 const KRC_LANGUAGE = /^\[language:([^\]]*)\]/m;
 
 type KrcLanguageSection = {
@@ -68,6 +69,78 @@ function parseKrcLanguage(content: string): KrcLanguage {
   }
 }
 
+/** 与桌面端 LyricsTimeline 一致：字符时间戳单调且相邻字符不重叠。 */
+function normalizeLyricCharacters(characters: LyricCharacter[]): LyricCharacter[] {
+  if (!characters.length) {
+    return [];
+  }
+
+  const normalized = characters.map((item) => {
+    const startMs = Number.isFinite(item.startMs) ? item.startMs : 0;
+    const endMs = Number.isFinite(item.endMs) ? Math.max(startMs, item.endMs) : startMs;
+    return { text: item.text, startMs, endMs };
+  });
+
+  for (let index = 0; index < normalized.length - 1; index += 1) {
+    const current = normalized[index];
+    const next = normalized[index + 1];
+
+    if (next.startMs < current.startMs) {
+      next.startMs = current.startMs;
+      if (next.endMs < next.startMs) {
+        next.endMs = next.startMs;
+      }
+    }
+
+    if (current.endMs > next.startMs) {
+      current.endMs = Math.max(current.startMs, next.startMs);
+    }
+  }
+
+  return normalized;
+}
+
+/**
+ * 解析 KRC 行内逐字标签 `<offset,dur,0>文本`（offset 相对行起始）。
+ * 没有字级标签时按桌面端做法把整行文本均分到行时长上。
+ */
+function parseKrcCharacters(
+  rawContent: string,
+  lineStartMs: number,
+  lineDurationMs: number,
+  text: string
+): LyricCharacter[] {
+  const characters: LyricCharacter[] = [];
+
+  for (const token of rawContent.matchAll(KRC_WORD_TOKEN)) {
+    const tokenText = token[3];
+    if (!tokenText) {
+      continue;
+    }
+    const startMs = lineStartMs + Number(token[1]);
+    const duration = Number(token[2]);
+    characters.push({
+      text: tokenText,
+      startMs,
+      endMs: startMs + (Number.isFinite(duration) ? duration : 0),
+    });
+  }
+
+  if (!characters.length && text) {
+    const chars = Array.from(text);
+    const duration = lineDurationMs > 0 ? lineDurationMs : 3000;
+    chars.forEach((char, index) => {
+      characters.push({
+        text: char,
+        startMs: lineStartMs + (index * duration) / chars.length,
+        endMs: lineStartMs + ((index + 1) * duration) / chars.length,
+      });
+    });
+  }
+
+  return normalizeLyricCharacters(characters);
+}
+
 export function parseKrc(content: string): LyricLine[] {
   const language = parseKrcLanguage(content);
   const lines: LyricLine[] = [];
@@ -83,14 +156,20 @@ export function parseKrc(content: string): LyricLine[] {
     lineIndex += 1;
 
     const timeMs = Number(match[1]);
-    const text = match[2].replace(KRC_WORD, '').trim();
+    const lineDurationMs = Number(match[2]);
+    const rawContent = match[3];
+    const text = rawContent.replace(KRC_WORD, '').trim();
     if (!Number.isFinite(timeMs) || !text) {
       continue;
     }
 
     const translated = language.translations[currentIndex] || undefined;
     const romanized = language.romanizations[currentIndex] || undefined;
+    const characters = parseKrcCharacters(rawContent, timeMs, lineDurationMs, text);
     const line: LyricLine = { timeMs, text };
+    if (characters.length) {
+      line.characters = characters;
+    }
     if (translated) {
       line.translated = translated;
     }

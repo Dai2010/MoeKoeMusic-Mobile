@@ -19,9 +19,17 @@ export type PlayerTrack = {
 
 export type PlayMode = 'sequence' | 'shuffle' | 'single';
 
+export type LyricCharacter = {
+  text: string;
+  startMs: number;
+  endMs: number;
+};
+
 export type LyricLine = {
   timeMs: number;
   text: string;
+  /** 逐字时间轴（来自 KRC `<offset,dur,0>文本` 标签，缺失时按行时长均分）。 */
+  characters?: LyricCharacter[];
   /** 歌词翻译（KRC 头部 [language] 段的 type=1 内容）。 */
   translated?: string;
   /** 歌词音译/罗马音（KRC 头部 [language] 段的 type=0 内容）。 */
