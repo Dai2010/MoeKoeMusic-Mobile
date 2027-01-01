@@ -22,6 +22,7 @@ import Animated, {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Slider, Spinner, Text, View, XStack, YStack } from 'tamagui';
 
+import { ArtistSheet } from '@/components/ui/artist-sheet';
 import { Artwork } from '@/components/ui/artwork';
 import { CommentSheet } from '@/components/ui/comment-sheet';
 import { InlineLyrics } from '@/components/ui/inline-lyrics';
@@ -29,7 +30,6 @@ import { LyricsView } from '@/components/ui/lyrics-view';
 import { QueueSheet } from '@/components/ui/queue-sheet';
 import { showToast, ToastHost } from '@/components/ui/toast';
 import { TrackActionsSheet } from '@/components/ui/track-actions-sheet';
-import { resolveArtistByName } from '@/features/artist/artist-api';
 import { libraryActions, useIsLiked } from '@/features/library/store';
 import { playerActions, usePlayer, usePlayerProgress } from '@/features/player/store';
 import type { PlayMode } from '@/features/player/types';
@@ -156,7 +156,8 @@ export default function PlayerScreen() {
   const [actionsOpen, setActionsOpen] = useState(false);
   const [commentsOpen, setCommentsOpen] = useState(false);
   const [likeBusy, setLikeBusy] = useState(false);
-  const [artistOpening, setArtistOpening] = useState(false);
+  const [artistSheetOpen, setArtistSheetOpen] = useState(false);
+  const [artistWidth, setArtistWidth] = useState(0);
   const [lyricsMounted, setLyricsMounted] = useState(false);
   const pagerRef = useRef<ScrollView>(null);
 
@@ -235,28 +236,11 @@ export default function PlayerScreen() {
     setPageIndex(1);
   }, [width]);
 
-  const openArtist = useCallback(async () => {
-    const artistName = track?.artist?.trim();
-    if (!artistName || artistName === '未知歌手' || artistOpening) {
-      return;
-    }
-    setArtistOpening(true);
-    try {
-      const artist = await resolveArtistByName(artistName);
-      if (!artist) {
-        showToast('未找到该歌手');
-        return;
-      }
-      router.push({
-        pathname: '/artist/[id]',
-        params: { id: artist.id, name: artist.name, avatar: artist.avatarUrl ?? '' },
-      });
-    } catch (error) {
-      showToast(error instanceof Error ? error.message : '打开歌手主页失败');
-    } finally {
-      setArtistOpening(false);
-    }
-  }, [artistOpening, router, track?.artist]);
+  const artistLabel = track?.artist?.trim() || '未知歌手';
+  const canOpenArtist = Boolean(track?.artist?.trim()) && artistLabel !== '未知歌手';
+  const artistMaxWidth = Math.min(width - 96, 360);
+  const artistScrollWidth =
+    artistWidth > 0 ? Math.min(artistWidth, artistMaxWidth) : artistMaxWidth;
 
   if (!track) {
     return (
@@ -351,19 +335,39 @@ export default function PlayerScreen() {
               </Text>
               <XStack
                 alignItems="center"
+                justifyContent="center"
                 gap={3}
-                transition="quickest"
-                pressStyle={{ opacity: 0.6 }}
-                onPress={() => void openArtist()}>
-                <Text color={palette.textSecondary} fontSize={14} numberOfLines={1}>
-                  {track.artist || '未知歌手'}
-                </Text>
-                {track.artist ? (
-                  artistOpening ? (
-                    <Spinner size="small" color={palette.textSecondary} />
-                  ) : (
+                maxWidth={width - 48}>
+                <ScrollView
+                  key={`${track.hash}-${artistLabel}`}
+                  horizontal
+                  scrollEnabled={artistWidth > artistMaxWidth + 1}
+                  showsHorizontalScrollIndicator={false}
+                  bounces={false}
+                  overScrollMode="never"
+                  nestedScrollEnabled
+                  style={{ width: artistScrollWidth }}
+                  onContentSizeChange={(contentWidth) => {
+                    const next = Math.ceil(contentWidth);
+                    setArtistWidth((current) => (Math.abs(current - next) > 1 ? next : current));
+                  }}>
+                  <Text
+                    color={palette.textSecondary}
+                    fontSize={14}
+                    flexShrink={0}
+                    suppressHighlighting
+                    onPress={canOpenArtist ? () => setArtistSheetOpen(true) : undefined}>
+                    {artistLabel}
+                  </Text>
+                </ScrollView>
+                {canOpenArtist ? (
+                  <XStack
+                    padding={2}
+                    transition="quickest"
+                    pressStyle={{ opacity: 0.6 }}
+                    onPress={() => setArtistSheetOpen(true)}>
                     <Ionicons name="chevron-forward" size={13} color={palette.textSecondary} />
-                  )
+                  </XStack>
                 ) : null}
               </XStack>
               {error ? (
@@ -539,6 +543,11 @@ export default function PlayerScreen() {
 
       <QueueSheet open={queueOpen} onOpenChange={setQueueOpen} />
       <CommentSheet open={commentsOpen} onOpenChange={setCommentsOpen} track={track} />
+      <ArtistSheet
+        open={artistSheetOpen}
+        onOpenChange={setArtistSheetOpen}
+        artistText={track.artist}
+      />
       <TrackActionsSheet
         open={actionsOpen}
         onOpenChange={setActionsOpen}

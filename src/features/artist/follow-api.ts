@@ -53,6 +53,17 @@ export async function fetchFollowedArtists(): Promise<FollowedArtist[]> {
   return artists;
 }
 
+export async function followArtist(artistId: string): Promise<void> {
+  await bootstrapMobileApi();
+  const response = await mobileApi.artist_follow({ id: artistId });
+  const body = toRecord(response.body);
+  if (pickNumber(body.status) !== 1) {
+    throw new Error(
+      pickText(body.error, body.errmsg, body.msg, body.message) || '关注失败'
+    );
+  }
+}
+
 export async function unfollowArtist(artistId: string): Promise<void> {
   await bootstrapMobileApi();
   const response = await mobileApi.artist_unfollow({ id: artistId });

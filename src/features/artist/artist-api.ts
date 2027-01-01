@@ -28,6 +28,29 @@ function normalizeArtistName(name: string): string {
   return name.trim().toLowerCase().replace(/\s+/g, '');
 }
 
+/** 把 "A、B" / "A feat. B" 这类多歌手串拆成单独歌手名。 */
+export function splitArtistNames(artistText: string): string[] {
+  const cleaned = artistText.trim();
+  if (!cleaned) {
+    return [];
+  }
+
+  const seen = new Set<string>();
+  const names: string[] = [];
+  for (const part of cleaned.split(/[、,，/&＆;；]|\s+(?:feat\.?|ft\.?|x|×)\s+/i)) {
+    const name = part.trim();
+    if (!name) {
+      continue;
+    }
+    const key = normalizeArtistName(name);
+    if (!seen.has(key)) {
+      seen.add(key);
+      names.push(name);
+    }
+  }
+  return names;
+}
+
 /** 播放器的曲目只有歌手名，按名字搜索歌手并优先取同名结果。 */
 export async function resolveArtistByName(artistName: string): Promise<SearchArtist | null> {
   const trimmed = artistName.trim();
@@ -41,11 +64,7 @@ export async function resolveArtistByName(artistName: string): Promise<SearchArt
     return cached;
   }
 
-  const parts = trimmed
-    .split(/[、,，/&]/)
-    .map((part) => part.trim())
-    .filter(Boolean);
-  const queries = [...new Set([trimmed, ...parts])];
+  const queries = [...new Set([trimmed, ...splitArtistNames(trimmed)])];
   let fallback: SearchArtist | null = null;
 
   for (const query of queries) {
