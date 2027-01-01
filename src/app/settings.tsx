@@ -22,7 +22,7 @@ const THEME_MODE_OPTIONS = [
   { value: 'dark', label: '深色' },
 ] as const satisfies readonly { value: ThemeMode; label: string }[];
 
-const REPO_URL = 'https://github.com/Dai2010/MoeKoeMusic-Mobile';
+const REPO_URL = 'https://github.com/MoeKoeMusic/MoeKoeMusic-Mobile';
 const WEBSITE_URL = 'https://music.moekoe.cn';
 const DISCLAIMER = [
   '0. 本程序是酷狗第三方客户端，并非酷狗官方，需要更完善的功能请下载官方客户端体验.',
