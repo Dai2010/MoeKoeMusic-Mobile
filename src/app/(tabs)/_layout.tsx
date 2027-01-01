@@ -9,7 +9,7 @@ import { MiniPlayer } from '@/components/ui/mini-player';
 import { TabBarHeight, TabBarSideMargin } from '@/constants/layout';
 import { useIsDark, usePalette } from '@/hooks/use-palette';
 
-type TabGlyph = 'home' | 'compass' | 'person';
+type TabGlyph = 'home' | 'compass' | 'radio' | 'person';
 
 function TabItem({
   focused,
@@ -92,6 +92,13 @@ export default function TabsLayout() {
           options={{
             title: '发现',
             tabBarIcon: ({ focused }) => <TabItem focused={focused} glyph="compass" label="发现" />,
+          }}
+        />
+        <Tabs.Screen
+          name="radio"
+          options={{
+            title: '电台',
+            tabBarIcon: ({ focused }) => <TabItem focused={focused} glyph="radio" label="电台" />,
           }}
         />
         <Tabs.Screen
