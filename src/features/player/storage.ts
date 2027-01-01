@@ -27,10 +27,12 @@ export type PlayerSnapshot = {
 
 export type StoredPlayerQueue = {
   tracks?: unknown;
+  sourceHashes?: unknown;
 };
 
 export type PlayerQueueSnapshot = {
   tracks: PlayerTrack[];
+  sourceHashes: string[];
 };
 
 let writeChain: Promise<void> = Promise.resolve();
@@ -85,7 +87,7 @@ export async function readStoredPlayerQueue(): Promise<StoredPlayerQueue | null>
 }
 
 export function writeStoredPlayerQueue(snapshot: PlayerQueueSnapshot): Promise<void> {
-  const payload = { tracks: snapshot.tracks };
+  const payload = { tracks: snapshot.tracks, sourceHashes: snapshot.sourceHashes };
 
   writeChain = writeChain
     .catch(() => undefined)

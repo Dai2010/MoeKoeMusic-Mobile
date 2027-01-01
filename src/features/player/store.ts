@@ -120,6 +120,8 @@ let persistTimer: ReturnType<typeof setTimeout> | null = null;
 let queuePersistTimer: ReturnType<typeof setTimeout> | null = null;
 let queueDirty = false;
 let queueSource: PlayerQueueSource | null = null;
+/** 最近一次同步到的远端歌单曲目 hash 顺序，用来区分远端新增与用户手动删改。 */
+let queueSourceHashes: string[] = [];
 let lastPersistAt = 0;
 let appStateWatched = false;
 let hydratePromise: Promise<void> | null = null;
@@ -159,7 +161,7 @@ function persistQueueNow() {
   }
 
   queueDirty = false;
-  void writeStoredPlayerQueue({ tracks: queue });
+  void writeStoredPlayerQueue({ tracks: queue, sourceHashes: queueSourceHashes });
 }
 
 function scheduleQueuePersist(delay = 500) {
@@ -171,14 +173,6 @@ function scheduleQueuePersist(delay = 500) {
     queuePersistTimer = null;
     persistQueueNow();
   }, delay);
-}
-
-/** 用户手动改动队列后，它不再等价于原线上歌单，按临时队列原样恢复。 */
-function markQueueCustomized() {
-  if (queueSource) {
-    queueSource = null;
-    schedulePersist(400);
-  }
 }
 
 function persistNow() {
@@ -238,6 +232,13 @@ function normalizeQueueSource(value: unknown): PlayerQueueSource | null {
     return { type: 'playlist', id: record.id };
   }
   return null;
+}
+
+function normalizeSourceHashes(value: unknown): string[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  return value.filter((item): item is string => typeof item === 'string' && Boolean(item));
 }
 
 function normalizeStoredTrack(value: unknown): PlayerTrack | null {
@@ -336,25 +337,72 @@ async function refreshPlaylistQueue(
       return;
     }
 
-    let nextQueue = tracks;
-    let nextIndex = tracks.findIndex((item) => item.hash === currentTrack.hash);
+    const previousSourceHashes = queueSourceHashes;
+    const remoteHashes = tracks.map((item) => item.hash);
+    const unmodified =
+      state.queue.length === previousSourceHashes.length &&
+      state.queue.every((item, itemIndex) => item.hash === previousSourceHashes[itemIndex]);
+
+    let nextQueue: PlayerTrack[];
+    let nextIndex: number;
+
+    if (unmodified) {
+      nextQueue = tracks;
+      nextIndex = tracks.findIndex((item) => item.hash === currentTrack.hash);
+    } else {
+      const remoteHashSet = new Set(remoteHashes);
+      const baselineSet = new Set(previousSourceHashes);
+      const removedFromRemote = new Set(
+        previousSourceHashes.filter((hash) => !remoteHashSet.has(hash))
+      );
+      const seen = new Set<string>();
+      nextQueue = [];
+
+      for (const item of state.queue) {
+        if (removedFromRemote.has(item.hash) && item.hash !== currentTrack.hash) {
+          continue;
+        }
+        if (seen.has(item.hash)) {
+          continue;
+        }
+        seen.add(item.hash);
+        nextQueue.push(item);
+      }
+
+      for (const item of tracks) {
+        if (baselineSet.has(item.hash) || seen.has(item.hash)) {
+          continue;
+        }
+        seen.add(item.hash);
+        nextQueue.push(item);
+      }
+
+      nextIndex = nextQueue.findIndex((item) => item.hash === currentTrack.hash);
+    }
+
     if (nextIndex < 0) {
-      const insertAt = Math.min(Math.max(state.index, 0), tracks.length);
-      nextQueue = [...tracks.slice(0, insertAt), currentTrack, ...tracks.slice(insertAt)];
+      const insertAt = Math.min(Math.max(state.index, 0), nextQueue.length);
+      nextQueue = [...nextQueue.slice(0, insertAt), currentTrack, ...nextQueue.slice(insertAt)];
       nextIndex = insertAt;
     }
 
-    const changed =
+    const queueChanged =
       nextIndex !== state.index ||
       nextQueue.length !== state.queue.length ||
       nextQueue.some((item, itemIndex) => item.hash !== state.queue[itemIndex]?.hash);
-    if (!changed) {
+    const baselineChanged =
+      remoteHashes.length !== previousSourceHashes.length ||
+      remoteHashes.some((hash, hashIndex) => hash !== previousSourceHashes[hashIndex]);
+    if (!queueChanged && !baselineChanged) {
       return;
     }
 
-    playerStore.setState({ queue: nextQueue, index: nextIndex });
+    queueSourceHashes = remoteHashes;
+    if (queueChanged) {
+      playerStore.setState({ queue: nextQueue, index: nextIndex });
+      schedulePersist(400);
+    }
     scheduleQueuePersist(400);
-    schedulePersist(400);
   } catch {
     // 拉取失败时保留本地保存的队列快照。
   }
@@ -421,6 +469,13 @@ export function hydratePlayer(): Promise<void> {
 
       currentTrackLoaded = false;
       queueSource = normalizeQueueSource(stored.source);
+      const storedSourceHashes = normalizeSourceHashes(storedQueue?.sourceHashes);
+      queueSourceHashes =
+        storedSourceHashes.length > 0
+          ? storedSourceHashes
+          : queueSource?.type === 'playlist'
+            ? queue.map((item) => item.hash)
+            : [];
       queueDirty = false;
       const generation = ++queueGeneration;
       playerStore.setState({
@@ -703,6 +758,7 @@ export const playerActions = {
 
     failStreak = 0;
     queueSource = source ?? null;
+    queueSourceHashes = source?.type === 'playlist' ? playable.map((track) => track.hash) : [];
     const generation = ++queueGeneration;
     playerStore.setState({ queue: playable });
     scheduleQueuePersist(400);
@@ -729,6 +785,15 @@ export const playerActions = {
     const fresh = tracks.filter((track) => track.hash && !seen.has(track.hash));
     if (fresh.length) {
       playerStore.setState({ queue: [...queue, ...fresh] });
+      if (queueSource?.type === 'playlist') {
+        const known = new Set(queueSourceHashes);
+        for (const track of fresh) {
+          if (!known.has(track.hash)) {
+            known.add(track.hash);
+            queueSourceHashes.push(track.hash);
+          }
+        }
+      }
       scheduleQueuePersist(600);
       schedulePersist(600);
     }
@@ -753,7 +818,6 @@ export const playerActions = {
     const nextQueue = [...queue];
     nextQueue.splice(index + 1, 0, track);
     failStreak = 0;
-    markQueueCustomized();
     playerStore.setState({ queue: nextQueue });
     scheduleQueuePersist(400);
     await loadTrackAt(index + 1);
@@ -859,7 +923,6 @@ export const playerActions = {
       return;
     }
 
-    markQueueCustomized();
     if (index === currentIndex) {
       playerStore.setState({ queue: nextQueue });
       scheduleQueuePersist(400);
@@ -888,7 +951,6 @@ export const playerActions = {
     }
 
     const nextIndex = order.indexOf(index);
-    markQueueCustomized();
     playerStore.setState({
       queue: nextQueue,
       index: nextIndex >= 0 ? nextIndex : index,
@@ -914,6 +976,7 @@ export const playerActions = {
       queuePersistTimer = null;
     }
     queueSource = null;
+    queueSourceHashes = [];
     queueDirty = false;
 
     audioPlayer?.pause();
