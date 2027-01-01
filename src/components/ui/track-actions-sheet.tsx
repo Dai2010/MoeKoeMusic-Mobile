@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Sheet, Spinner, Text, XStack, YStack } from 'tamagui';
 
 import { Artwork } from '@/components/ui/artwork';
+import { CommentSheet } from '@/components/ui/comment-sheet';
 import { showToast } from '@/components/ui/toast';
 import { isLoggedIn } from '@/features/account/user-api';
 import { libraryActions, useIsLiked, useLibrary, type LibraryPlaylist } from '@/features/library/store';
@@ -219,6 +220,7 @@ export function TrackActionsSheet({
   const [view, setView] = useState<'actions' | 'pick'>(initialView);
   const [busyKey, setBusyKey] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
+  const [commentsOpen, setCommentsOpen] = useState(false);
   const [resetState, setResetState] = useState({ open, initialView });
 
   if (open !== resetState.open || (open && initialView !== resetState.initialView)) {
@@ -358,6 +360,14 @@ export function TrackActionsSheet({
                     onPress={() => handleToggleLike(track)}
                   />
                   <ActionRow
+                    icon={<Ionicons name="chatbubble-ellipses-outline" size={20} color={palette.text} />}
+                    label="查看评论"
+                    onPress={() => {
+                      onOpenChange(false);
+                      setCommentsOpen(true);
+                    }}
+                  />
+                  <ActionRow
                     icon={<MaterialCommunityIcons name="playlist-plus" size={22} color={palette.text} />}
                     label="收藏到歌单"
                     onPress={() => {
@@ -440,6 +450,8 @@ export function TrackActionsSheet({
           </Sheet.Frame>
         </Sheet>
       </Modal>
+
+      <CommentSheet open={commentsOpen} onOpenChange={setCommentsOpen} track={track} />
 
       <CreatePlaylistSheet
         open={createOpen}

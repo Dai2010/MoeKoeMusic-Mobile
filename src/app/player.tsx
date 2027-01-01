@@ -23,6 +23,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Slider, Spinner, Text, View, XStack, YStack } from 'tamagui';
 
 import { Artwork } from '@/components/ui/artwork';
+import { CommentSheet } from '@/components/ui/comment-sheet';
 import { LyricsView } from '@/components/ui/lyrics-view';
 import { QueueSheet } from '@/components/ui/queue-sheet';
 import { showToast, ToastHost } from '@/components/ui/toast';
@@ -151,6 +152,7 @@ export default function PlayerScreen() {
   const [pageIndex, setPageIndex] = useState(0);
   const [queueOpen, setQueueOpen] = useState(false);
   const [actionsOpen, setActionsOpen] = useState(false);
+  const [commentsOpen, setCommentsOpen] = useState(false);
   const [likeBusy, setLikeBusy] = useState(false);
   const [lyricsMounted, setLyricsMounted] = useState(false);
   const pagerRef = useRef<ScrollView>(null);
@@ -339,7 +341,7 @@ export default function PlayerScreen() {
 
         {/* 进度与控制 */}
         <YStack paddingHorizontal={28} gap={compact ? 14 : 20} maxWidth={620} width="100%" alignSelf="center">
-          <XStack alignItems="center" justifyContent="center" gap={46}>
+          <XStack alignItems="center" justifyContent="center" gap={30}>
             <XStack
               width={40}
               height={40}
@@ -354,6 +356,16 @@ export default function PlayerScreen() {
                 size={24}
                 color={liked ? palette.accent : palette.textSecondary}
               />
+            </XStack>
+            <XStack
+              width={40}
+              height={40}
+              alignItems="center"
+              justifyContent="center"
+              transition="quickest"
+              pressStyle={{ opacity: 0.55, scale: 0.88 }}
+              onPress={() => setCommentsOpen(true)}>
+              <Ionicons name="chatbubble-ellipses-outline" size={23} color={palette.textSecondary} />
             </XStack>
             <XStack
               width={40}
@@ -460,6 +472,7 @@ export default function PlayerScreen() {
       </YStack>
 
       <QueueSheet open={queueOpen} onOpenChange={setQueueOpen} />
+      <CommentSheet open={commentsOpen} onOpenChange={setCommentsOpen} track={track} />
       <TrackActionsSheet
         open={actionsOpen}
         onOpenChange={setActionsOpen}
