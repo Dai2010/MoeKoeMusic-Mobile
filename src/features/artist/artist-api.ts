@@ -1,4 +1,5 @@
 import type { PlayerTrack } from '@/features/player/types';
+import { searchArtists, type SearchArtist } from '@/features/search/search-api';
 import { pickAlbumAudioId, pickNumber, pickStringLike, pickText, toRecord, toRecords } from '@/lib/api-parse';
 import { normalizeDurationMs, sizedImage } from '@/lib/format';
 import { mobileApi, bootstrapMobileApi } from '@/lib/kugou-api';
@@ -21,6 +22,59 @@ export type ArtistSongsPage = {
 };
 
 const ARTIST_PAGE_SIZE = 30;
+const artistLookupCache = new Map<string, SearchArtist>();
+
+function normalizeArtistName(name: string): string {
+  return name.trim().toLowerCase().replace(/\s+/g, '');
+}
+
+/** 播放器的曲目只有歌手名，按名字搜索歌手并优先取同名结果。 */
+export async function resolveArtistByName(artistName: string): Promise<SearchArtist | null> {
+  const trimmed = artistName.trim();
+  if (!trimmed) {
+    return null;
+  }
+
+  const cacheKey = normalizeArtistName(trimmed);
+  const cached = artistLookupCache.get(cacheKey);
+  if (cached) {
+    return cached;
+  }
+
+  const parts = trimmed
+    .split(/[、,，/&]/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  const queries = [...new Set([trimmed, ...parts])];
+  let fallback: SearchArtist | null = null;
+
+  for (const query of queries) {
+    let items: SearchArtist[] = [];
+    try {
+      ({ items } = await searchArtists(query, 1));
+    } catch {
+      continue;
+    }
+    if (!items.length) {
+      continue;
+    }
+
+    const target = normalizeArtistName(query);
+    const exact = items.find((item) => normalizeArtistName(item.name) === target);
+    if (exact) {
+      artistLookupCache.set(cacheKey, exact);
+      return exact;
+    }
+    if (!fallback) {
+      fallback = items[0];
+    }
+  }
+
+  if (fallback) {
+    artistLookupCache.set(cacheKey, fallback);
+  }
+  return fallback;
+}
 
 export async function fetchArtistDetail(artistId: string): Promise<ArtistInfo | null> {
   await bootstrapMobileApi();

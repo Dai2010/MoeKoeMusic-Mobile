@@ -8,12 +8,14 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { TamaguiProvider } from 'tamagui';
 
 import { hydrateSettings, useSettingsHydrated } from '@/features/settings/store';
+import { hydratePlayer } from '@/features/player/store';
 import { ToastHost } from '@/components/ui/toast';
 import { useEffectiveScheme, usePalette } from '@/hooks/use-palette';
 import { tamaguiConfig } from '../../tamagui.config';
 
 void SplashScreen.preventAutoHideAsync().catch(() => undefined);
 void hydrateSettings();
+void hydratePlayer();
 
 export default function RootLayout() {
   const hydrated = useSettingsHydrated();
@@ -101,6 +103,12 @@ export default function RootLayout() {
           />
           <Stack.Screen
             name="cloud"
+            options={{
+              animation: 'slide_from_right',
+            }}
+          />
+          <Stack.Screen
+            name="followed-artists"
             options={{
               animation: 'slide_from_right',
             }}

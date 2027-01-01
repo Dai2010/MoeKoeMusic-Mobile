@@ -6,12 +6,19 @@ import {
   type AudioPlayer,
   type AudioStatus,
 } from 'expo-audio';
+import { AppState } from 'react-native';
 import { useSyncExternalStore } from 'react';
 
 import { sizedImage } from '@/lib/format';
 
 import { loadLyricLines } from './lyrics';
 import { resolveSongSource } from './song-url';
+import {
+  clearStoredPlayerState,
+  readStoredPlayerState,
+  writeStoredPlayerState,
+  type PlayerSnapshot,
+} from './storage';
 import type { LyricLine, LyricsMode, LyricsStatus, PlayMode, PlayerTrack } from './types';
 
 export type PlayerState = {
@@ -96,6 +103,155 @@ let failStreak = 0;
 let advanceTimer: ReturnType<typeof setTimeout> | null = null;
 // 每次“建立新队列”都会自增；后台补齐歌单剩余曲目时靠它判断队列是否已被替换。
 let queueGeneration = 0;
+// 当前曲目是否已经加载到原生播放器（启动恢复的曲目为 false，首次播放再解析地址）。
+let currentTrackLoaded = false;
+let persistTimer: ReturnType<typeof setTimeout> | null = null;
+let lastPersistAt = 0;
+let appStateWatched = false;
+let hydratePromise: Promise<void> | null = null;
+const PERSIST_INTERVAL_MS = 4000;
+
+function buildSnapshot(): PlayerSnapshot | null {
+  const { track, mode, lyricsMode } = playerStore.getState();
+  if (!track) {
+    return null;
+  }
+
+  const { positionMs, durationMs } = progressStore.getState();
+  return { track, mode, lyricsMode, positionMs, durationMs };
+}
+
+function persistNow() {
+  if (persistTimer) {
+    clearTimeout(persistTimer);
+    persistTimer = null;
+  }
+
+  const snapshot = buildSnapshot();
+  if (!snapshot) {
+    return;
+  }
+
+  lastPersistAt = Date.now();
+  void writeStoredPlayerState(snapshot);
+}
+
+function schedulePersist(delay = 700) {
+  if (persistTimer) {
+    clearTimeout(persistTimer);
+  }
+  persistTimer = setTimeout(() => {
+    persistTimer = null;
+    persistNow();
+  }, delay);
+}
+
+/** 播放中进度 500ms 刷新一次，这里限制落盘频率，避免频繁写安全存储。 */
+function persistProgressThrottled() {
+  if (persistTimer) {
+    return;
+  }
+  const elapsed = Date.now() - lastPersistAt;
+  if (elapsed >= PERSIST_INTERVAL_MS) {
+    persistNow();
+    return;
+  }
+  schedulePersist(PERSIST_INTERVAL_MS - elapsed);
+}
+
+function isPlayMode(value: unknown): value is PlayMode {
+  return value === 'sequence' || value === 'shuffle' || value === 'single';
+}
+
+function isLyricsMode(value: unknown): value is LyricsMode {
+  return value === 'translation' || value === 'romanization';
+}
+
+function normalizeStoredTrack(value: unknown): PlayerTrack | null {
+  if (!value || typeof value !== 'object') {
+    return null;
+  }
+
+  const record = value as Record<string, unknown>;
+  const hash = typeof record.hash === 'string' ? record.hash : '';
+  const title = typeof record.title === 'string' ? record.title : '';
+  if (!hash || !title) {
+    return null;
+  }
+
+  const track: PlayerTrack = {
+    hash,
+    title,
+    artist: typeof record.artist === 'string' && record.artist ? record.artist : '未知歌手',
+    coverUrl: typeof record.coverUrl === 'string' ? record.coverUrl : null,
+  };
+
+  if (typeof record.album === 'string' && record.album) track.album = record.album;
+  if (typeof record.albumId === 'string' && record.albumId) track.albumId = record.albumId;
+  if (typeof record.albumAudioId === 'string' && record.albumAudioId) {
+    track.albumAudioId = record.albumAudioId;
+  }
+  if (typeof record.durationMs === 'number' && Number.isFinite(record.durationMs)) {
+    track.durationMs = record.durationMs;
+  }
+  if (record.vip === true) track.vip = true;
+  if (record.quality === 'sq' || record.quality === 'hq') track.quality = record.quality;
+  if (typeof record.fileid === 'string' && record.fileid) track.fileid = record.fileid;
+  if (record.source === 'cloud') track.source = 'cloud';
+  return track;
+}
+
+/** 根布局启动时调用一次：恢复上次退出时的队列与进度（暂停态），迷你播放器保持可见。 */
+export function hydratePlayer(): Promise<void> {
+  if (!hydratePromise) {
+    hydratePromise = (async () => {
+      if (!appStateWatched) {
+        appStateWatched = true;
+        AppState.addEventListener('change', (nextState) => {
+          if (nextState !== 'active') {
+            persistNow();
+          }
+        });
+      }
+
+      const stored = await readStoredPlayerState();
+      if (!stored || playerStore.getState().track) {
+        return;
+      }
+
+      const track = normalizeStoredTrack(stored.track);
+      if (!track) {
+        void clearStoredPlayerState();
+        return;
+      }
+
+      const durationMs =
+        Math.max(0, Number(stored.durationMs) || 0) || track.durationMs || 0;
+      let positionMs = Math.max(0, Number(stored.positionMs) || 0);
+      if (durationMs > 0) {
+        positionMs = Math.min(positionMs, durationMs);
+        if (positionMs >= durationMs - 1000) {
+          positionMs = 0;
+        }
+      }
+
+      currentTrackLoaded = false;
+      playerStore.setState({
+        queue: [track],
+        index: 0,
+        track,
+        playing: false,
+        buffering: false,
+        loading: false,
+        error: '',
+        mode: isPlayMode(stored.mode) ? stored.mode : 'sequence',
+        lyricsMode: isLyricsMode(stored.lyricsMode) ? stored.lyricsMode : 'translation',
+      });
+      progressStore.setState({ positionMs, durationMs });
+    })().catch(() => undefined);
+  }
+  return hydratePromise;
+}
 
 // 通知栏键位与 VLC 对齐：上一首 / 快退10秒 / 播放暂停 / 快进10秒 / 下一首。
 // 上一首、下一首由 scripts/patch-expo-audio.mjs 打在 expo-audio 的原生补丁转发回来。
@@ -149,10 +305,16 @@ function handlePlaybackStatus(status: AudioStatus) {
   const buffering = status.isBuffering && !status.playing;
   if (state.playing !== playing || state.buffering !== buffering) {
     playerStore.setState({ playing, buffering });
+    if (!playing) {
+      schedulePersist(250);
+    }
   }
 
   if (status.didJustFinish) {
     handleTrackFinished();
+  }
+  if (currentTrackLoaded) {
+    persistProgressThrottled();
   }
 }
 
@@ -195,7 +357,7 @@ function pickNextIndex(step: 1 | -1, auto: boolean): number {
   return (index + step + queue.length) % queue.length;
 }
 
-async function loadTrackAt(index: number, options?: { autoplay?: boolean }) {
+async function loadTrackAt(index: number, options?: { autoplay?: boolean; startAtMs?: number }) {
   const { queue } = playerStore.getState();
   const track = queue[index];
   if (!track) {
@@ -208,6 +370,8 @@ async function loadTrackAt(index: number, options?: { autoplay?: boolean }) {
   }
 
   const sequence = ++loadSequence;
+  currentTrackLoaded = false;
+  const startAtMs = Math.max(0, options?.startAtMs ?? 0);
   playerStore.setState({
     index,
     track,
@@ -216,7 +380,7 @@ async function loadTrackAt(index: number, options?: { autoplay?: boolean }) {
     lyrics: [],
     lyricsStatus: 'idle',
   });
-  progressStore.setState({ positionMs: 0, durationMs: track.durationMs ?? 0 });
+  progressStore.setState({ positionMs: startAtMs, durationMs: track.durationMs ?? 0 });
 
   try {
     const source = await resolveSongSource(track);
@@ -229,6 +393,22 @@ async function loadTrackAt(index: number, options?: { autoplay?: boolean }) {
     // 每次换曲重新激活即可同步刷新锁屏元数据;Android 侧同时启动前台服务,
     // 保证息屏后台连续播放不受系统 3 分钟限制。
     player.setActiveForLockScreen(true, lockScreenMetadataFor(track), LOCK_SCREEN_OPTIONS);
+    if (startAtMs > 0) {
+      const limit = source.durationMs > 0 ? Math.max(0, source.durationMs - 500) : startAtMs;
+      const targetMs = Math.min(startAtMs, limit);
+      if (targetMs > 0) {
+        try {
+          await player.seekTo(targetMs / 1000);
+        } catch {
+          // 进度恢复失败时退回从头播放。
+        }
+        if (sequence !== loadSequence) {
+          return;
+        }
+        progressStore.setState({ positionMs: targetMs });
+      }
+    }
+    currentTrackLoaded = true;
     if (options?.autoplay !== false) {
       player.play();
     }
@@ -238,12 +418,13 @@ async function loadTrackAt(index: number, options?: { autoplay?: boolean }) {
     if (source.durationMs > 0) {
       progressStore.setState({ durationMs: source.durationMs });
     }
-
+    schedulePersist(400);
   } catch (error) {
     if (sequence !== loadSequence) {
       return;
     }
 
+    currentTrackLoaded = false;
     failStreak += 1;
     playerStore.setState({
       loading: false,
@@ -350,6 +531,7 @@ export const playerActions = {
     const fresh = tracks.filter((track) => track.hash && !seen.has(track.hash));
     if (fresh.length) {
       playerStore.setState({ queue: [...queue, ...fresh] });
+      schedulePersist(600);
     }
 
     return true;
@@ -377,27 +559,35 @@ export const playerActions = {
   },
 
   pause() {
-    playerStore.getState().track && audioPlayer?.pause();
+    if (playerStore.getState().track) {
+      audioPlayer?.pause();
+      schedulePersist(200);
+    }
   },
 
   toggle() {
-    const { track, playing, loading, error } = playerStore.getState();
+    const state = playerStore.getState();
+    const { track, playing, loading, error } = state;
     if (!track || loading) {
       return;
     }
 
-    if (error) {
-      void loadTrackAt(playerStore.getState().index);
+    const { positionMs, durationMs } = progressStore.getState();
+    // 启动恢复的曲目还没解析真实播放地址：按保存的进度加载并继续播放。
+    if (error || !currentTrackLoaded) {
+      const startAtMs =
+        durationMs > 0 && positionMs >= durationMs - 1000 ? 0 : positionMs;
+      void loadTrackAt(state.index, { startAtMs });
       return;
     }
 
     const player = ensureAudioPlayer();
     if (playing) {
       player.pause();
+      schedulePersist(200);
       return;
     }
 
-    const { positionMs, durationMs } = progressStore.getState();
     if (durationMs > 0 && positionMs >= durationMs - 300) {
       void player.seekTo(0);
     }
@@ -414,22 +604,27 @@ export const playerActions = {
 
   seekToMs(positionMs: number) {
     const { track } = playerStore.getState();
-    if (!track || !audioPlayer) {
+    if (!track) {
       return;
     }
 
     const { durationMs } = progressStore.getState();
     const clamped = Math.max(0, durationMs > 0 ? Math.min(positionMs, durationMs) : positionMs);
     progressStore.setState({ positionMs: clamped });
-    void audioPlayer.seekTo(clamped / 1000);
+    if (audioPlayer && currentTrackLoaded) {
+      void audioPlayer.seekTo(clamped / 1000);
+    }
+    schedulePersist(600);
   },
 
   setMode(mode: PlayMode) {
     playerStore.setState({ mode });
+    schedulePersist(400);
   },
 
   setLyricsMode(lyricsMode: LyricsMode) {
     playerStore.setState({ lyricsMode });
+    schedulePersist(400);
   },
 
   cycleMode() {
@@ -437,6 +632,7 @@ export const playerActions = {
     const order: PlayMode[] = ['sequence', 'shuffle', 'single'];
     const next = order[(order.indexOf(mode) + 1) % order.length];
     playerStore.setState({ mode: next });
+    schedulePersist(400);
     return next;
   },
 
@@ -472,6 +668,7 @@ export const playerActions = {
       queue: nextQueue,
       index: index < currentIndex ? currentIndex - 1 : currentIndex,
     });
+    schedulePersist(400);
   },
 
   /** 按 order（目标槽位 -> 原队列下标）重排队列，并让当前曲目索引跟随原曲目。 */
@@ -491,14 +688,20 @@ export const playerActions = {
       queue: nextQueue,
       index: nextIndex >= 0 ? nextIndex : index,
     });
+    schedulePersist(400);
   },
 
   clearQueue() {
     loadSequence += 1;
     queueGeneration += 1;
+    currentTrackLoaded = false;
     if (advanceTimer) {
       clearTimeout(advanceTimer);
       advanceTimer = null;
+    }
+    if (persistTimer) {
+      clearTimeout(persistTimer);
+      persistTimer = null;
     }
 
     audioPlayer?.pause();
@@ -509,6 +712,7 @@ export const playerActions = {
       lyricsMode: playerStore.getState().lyricsMode,
     });
     progressStore.setState(INITIAL_PROGRESS_STATE);
+    void clearStoredPlayerState();
   },
 };
 

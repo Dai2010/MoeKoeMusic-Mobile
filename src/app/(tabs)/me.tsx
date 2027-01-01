@@ -445,11 +445,17 @@ export default function MeScreen() {
                 </YStack>
 
                 <XStack gap={10} marginTop={14}>
-                  {[
-                    { label: '关注', value: String(profile.follows) },
-                    { label: '粉丝', value: String(profile.fans) },
-                    { label: '听歌时长', value: formatListenTime(profile.listenMinutes) },
-                  ].map((stat) => (
+                  {(
+                    [
+                      {
+                        label: '关注',
+                        value: String(profile.follows),
+                        onPress: () => router.push('/followed-artists'),
+                      },
+                      { label: '粉丝', value: String(profile.fans) },
+                      { label: '听歌时长', value: formatListenTime(profile.listenMinutes) },
+                    ] as { label: string; value: string; onPress?: () => void }[]
+                  ).map((stat) => (
                     <YStack
                       key={stat.label}
                       flex={1}
@@ -459,10 +465,22 @@ export default function MeScreen() {
                       borderRadius={16}
                       backgroundColor={palette.card}
                       borderWidth={StyleSheet.hairlineWidth}
-                      borderColor={palette.border}>
-                      <Text color={palette.text} fontSize={15} fontWeight="700">
-                        {stat.value}
-                      </Text>
+                      borderColor={palette.border}
+                      transition="quickest"
+                      pressStyle={stat.onPress ? { opacity: 0.65, scale: 0.98 } : undefined}
+                      onPress={stat.onPress}>
+                      <XStack alignItems="center" gap={2}>
+                        <Text color={palette.text} fontSize={15} fontWeight="700">
+                          {stat.value}
+                        </Text>
+                        {stat.onPress ? (
+                          <Ionicons
+                            name="chevron-forward"
+                            size={12}
+                            color={palette.textTertiary}
+                          />
+                        ) : null}
+                      </XStack>
                       <Text color={palette.textTertiary} fontSize={11.5}>
                         {stat.label}
                       </Text>

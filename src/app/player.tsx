@@ -29,6 +29,7 @@ import { LyricsView } from '@/components/ui/lyrics-view';
 import { QueueSheet } from '@/components/ui/queue-sheet';
 import { showToast, ToastHost } from '@/components/ui/toast';
 import { TrackActionsSheet } from '@/components/ui/track-actions-sheet';
+import { resolveArtistByName } from '@/features/artist/artist-api';
 import { libraryActions, useIsLiked } from '@/features/library/store';
 import { playerActions, usePlayer, usePlayerProgress } from '@/features/player/store';
 import type { PlayMode } from '@/features/player/types';
@@ -155,6 +156,7 @@ export default function PlayerScreen() {
   const [actionsOpen, setActionsOpen] = useState(false);
   const [commentsOpen, setCommentsOpen] = useState(false);
   const [likeBusy, setLikeBusy] = useState(false);
+  const [artistOpening, setArtistOpening] = useState(false);
   const [lyricsMounted, setLyricsMounted] = useState(false);
   const pagerRef = useRef<ScrollView>(null);
 
@@ -232,6 +234,29 @@ export default function PlayerScreen() {
     pagerRef.current?.scrollTo({ x: width, animated: true });
     setPageIndex(1);
   }, [width]);
+
+  const openArtist = useCallback(async () => {
+    const artistName = track?.artist?.trim();
+    if (!artistName || artistName === '未知歌手' || artistOpening) {
+      return;
+    }
+    setArtistOpening(true);
+    try {
+      const artist = await resolveArtistByName(artistName);
+      if (!artist) {
+        showToast('未找到该歌手');
+        return;
+      }
+      router.push({
+        pathname: '/artist/[id]',
+        params: { id: artist.id, name: artist.name, avatar: artist.avatarUrl ?? '' },
+      });
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : '打开歌手主页失败');
+    } finally {
+      setArtistOpening(false);
+    }
+  }, [artistOpening, router, track?.artist]);
 
   if (!track) {
     return (
@@ -324,9 +349,23 @@ export default function PlayerScreen() {
                 numberOfLines={1}>
                 {track.title}
               </Text>
-              <Text color={palette.textSecondary} fontSize={14} numberOfLines={1}>
-                {track.artist || '未知歌手'}
-              </Text>
+              <XStack
+                alignItems="center"
+                gap={3}
+                transition="quickest"
+                pressStyle={{ opacity: 0.6 }}
+                onPress={() => void openArtist()}>
+                <Text color={palette.textSecondary} fontSize={14} numberOfLines={1}>
+                  {track.artist || '未知歌手'}
+                </Text>
+                {track.artist ? (
+                  artistOpening ? (
+                    <Spinner size="small" color={palette.textSecondary} />
+                  ) : (
+                    <Ionicons name="chevron-forward" size={13} color={palette.textSecondary} />
+                  )
+                ) : null}
+              </XStack>
               {error ? (
                 <XStack
                   alignItems="center"
