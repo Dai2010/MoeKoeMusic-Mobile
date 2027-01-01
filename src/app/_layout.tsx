@@ -92,6 +92,12 @@ export default function RootLayout() {
             }}
           />
           <Stack.Screen
+            name="fm/[id]"
+            options={{
+              animation: 'slide_from_right',
+            }}
+          />
+          <Stack.Screen
             name="cloud"
             options={{
               animation: 'slide_from_right',
