@@ -9,6 +9,8 @@ import { usePlayerProgressSelector } from '@/features/player/store';
 import type { LyricLine, LyricsMode, LyricsStatus } from '@/features/player/types';
 import { usePalette } from '@/hooks/use-palette';
 
+import { KaraokeLine, LYRIC_OFFSET_MS } from './karaoke-line';
+
 type InlineLyricsProps = {
   lines: LyricLine[];
   status: LyricsStatus;
@@ -17,8 +19,6 @@ type InlineLyricsProps = {
   height: number;
   onPress: () => void;
 };
-
-const LYRIC_OFFSET_MS = 240;
 
 function subtitleFor(line: LyricLine, mode: LyricsMode): string | undefined {
   return mode === 'romanization' ? line.romanized : line.translated;
@@ -103,16 +103,27 @@ export function InlineLyrics({ lines, status, mode, width, height, onPress }: In
                   justifyContent="center"
                   paddingVertical={4}
                   paddingHorizontal={16}>
-                  <Text
-                    suppressHighlighting
-                    textAlign="center"
-                    color={active ? palette.accent : palette.textSecondary}
-                    opacity={active ? 1 : 0.55}
-                    fontSize={14.5}
-                    lineHeight={20}
-                    fontWeight={active ? '700' : '500'}>
-                    {line.text}
-                  </Text>
+                  {active && line.characters?.length ? (
+                    <KaraokeLine
+                      characters={line.characters}
+                      activeColor={palette.accent}
+                      inactiveColor={palette.textSecondary}
+                      fontSize={14.5}
+                      lineHeight={20}
+                      fontWeight="700"
+                    />
+                  ) : (
+                    <Text
+                      suppressHighlighting
+                      textAlign="center"
+                      color={active ? palette.accent : palette.textSecondary}
+                      opacity={active ? 1 : 0.55}
+                      fontSize={14.5}
+                      lineHeight={20}
+                      fontWeight={active ? '700' : '500'}>
+                      {line.text}
+                    </Text>
+                  )}
                   {subtitle ? (
                     <Text
                       suppressHighlighting

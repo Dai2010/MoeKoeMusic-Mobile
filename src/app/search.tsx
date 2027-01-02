@@ -43,7 +43,17 @@ import {
   type SearchPlaylist,
   type SearchTab,
 } from '@/features/search/search-api';
+import {
+  clearSearchHistory,
+  mergeSearchHistory,
+  readSearchHistory,
+  SEARCH_HISTORY_LIMIT,
+  writeSearchHistory,
+} from '@/features/search/search-history';
 import { usePalette } from '@/hooks/use-palette';
+
+const HISTORY_CHIP_HEIGHT = 34;
+const HISTORY_CHIP_GAP = 10;
 
 const SEARCH_TABS: { value: SearchTab; label: string }[] = [
   { value: 'complex', label: '综合' },
@@ -134,12 +144,17 @@ export default function SearchScreen() {
   const { track } = usePlayer();
   const inputRef = useRef<TextInput>(null);
   const searchIdRef = useRef(0);
+  const historyRef = useRef<string[]>([]);
+  const historyRowsRef = useRef<Set<number>>(new Set());
   const params = useLocalSearchParams<{ q?: string }>();
   const initialQuery = typeof params.q === 'string' ? params.q.trim() : '';
 
   const [query, setQuery] = useState(initialQuery);
   const [activeTab, setActiveTab] = useState<SearchTab>('complex');
   const [hotKeywords, setHotKeywords] = useState<SearchKeyword[]>([]);
+  const [history, setHistory] = useState<string[]>([]);
+  const [historyExpanded, setHistoryExpanded] = useState(false);
+  const [historyRowCount, setHistoryRowCount] = useState(0);
   const [suggestions, setSuggestions] = useState<string[]>([]);
   const [results, setResults] = useState<ResultsState>(EMPTY_RESULTS);
   const [actionTrack, setActionTrack] = useState<PlayerTrack | null>(null);
@@ -161,6 +176,32 @@ export default function SearchScreen() {
         }
       })
       .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    readSearchHistory().then((stored) => {
+      if (cancelled) {
+        return;
+      }
+      const runtime = historyRef.current;
+      const merged =
+        runtime.length > 0
+          ? [...runtime, ...stored.filter((item) => !runtime.includes(item))].slice(
+              0,
+              SEARCH_HISTORY_LIMIT
+            )
+          : stored;
+      historyRef.current = merged;
+      setHistory(merged);
+      if (runtime.length > 0) {
+        void writeSearchHistory(merged);
+      }
+    });
 
     return () => {
       cancelled = true;
@@ -257,6 +298,14 @@ export default function SearchScreen() {
       return;
     }
 
+    const nextHistory = mergeSearchHistory(historyRef.current, trimmed);
+    historyRef.current = nextHistory;
+    setHistory(nextHistory);
+    setHistoryExpanded(false);
+    historyRowsRef.current = new Set();
+    setHistoryRowCount(0);
+    void writeSearchHistory(nextHistory);
+
     Keyboard.dismiss();
     setQuery(trimmed);
     setSuggestions([]);
@@ -320,6 +369,24 @@ export default function SearchScreen() {
     setSuggestions([]);
     setResults(EMPTY_RESULTS);
     inputRef.current?.focus();
+  }
+
+  function clearHistory() {
+    historyRef.current = [];
+    setHistory([]);
+    setHistoryExpanded(false);
+    historyRowsRef.current = new Set();
+    setHistoryRowCount(0);
+    void clearSearchHistory();
+  }
+
+  function handleHistoryChipLayout(y: number) {
+    const rounded = Math.round(y);
+    if (historyRowsRef.current.has(rounded)) {
+      return;
+    }
+    historyRowsRef.current.add(rounded);
+    setHistoryRowCount(historyRowsRef.current.size);
   }
 
   /* ---------- 导航 ---------- */
@@ -763,7 +830,86 @@ export default function SearchScreen() {
             />
           )
         ) : (
-          <YStack paddingHorizontal={16} gap={14}>
+          <ScrollView
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+            contentContainerStyle={{
+              paddingHorizontal: 16,
+              paddingBottom: listBottomInset,
+              gap: 14,
+            }}>
+            {history.length ? (
+              <YStack gap={10}>
+                <XStack alignItems="center" justifyContent="space-between">
+                  <Text color={palette.text} fontSize={16} fontWeight="700">
+                    搜索历史
+                  </Text>
+                  <XStack
+                    width={30}
+                    height={30}
+                    alignItems="center"
+                    justifyContent="center"
+                    transition="quickest"
+                    pressStyle={{ opacity: 0.6, scale: 0.92 }}
+                    onPress={clearHistory}>
+                    <Ionicons name="trash-outline" size={16} color={palette.textTertiary} />
+                  </XStack>
+                </XStack>
+                <YStack gap={10}>
+                  <RNView
+                    key={history.join('\u0001')}
+                    style={[
+                      styles.historyWrap,
+                      !historyExpanded && historyRowCount > 2 ? styles.historyCollapsed : null,
+                    ]}>
+                    {history.map((keyword) => (
+                      <XStack
+                        key={keyword}
+                        height={HISTORY_CHIP_HEIGHT}
+                        maxWidth="100%"
+                        alignItems="center"
+                        paddingHorizontal={13}
+                        borderRadius={10}
+                        backgroundColor={palette.card}
+                        borderWidth={StyleSheet.hairlineWidth}
+                        borderColor={palette.border}
+                        transition="quickest"
+                        pressStyle={{ opacity: 0.65, scale: 0.97 }}
+                        onLayout={(event) => handleHistoryChipLayout(event.nativeEvent.layout.y)}
+                        onPress={() => void commitSearch(keyword)}>
+                        <Text
+                          color={palette.text}
+                          fontSize={13.5}
+                          fontWeight="500"
+                          numberOfLines={1}
+                          flexShrink={1}>
+                          {keyword}
+                        </Text>
+                      </XStack>
+                    ))}
+                  </RNView>
+                  {historyRowCount > 2 ? (
+                    <XStack
+                      alignSelf="center"
+                      alignItems="center"
+                      gap={3}
+                      paddingVertical={2}
+                      paddingHorizontal={10}
+                      pressStyle={{ opacity: 0.6 }}
+                      onPress={() => setHistoryExpanded((expanded) => !expanded)}>
+                      <Text color={palette.textTertiary} fontSize={12.5} fontWeight="600">
+                        {historyExpanded ? '收起' : '展开'}
+                      </Text>
+                      <Ionicons
+                        name={historyExpanded ? 'chevron-up' : 'chevron-down'}
+                        size={13}
+                        color={palette.textTertiary}
+                      />
+                    </XStack>
+                  ) : null}
+                </YStack>
+              </YStack>
+            ) : null}
             {hotKeywords.length ? (
               <>
                 <XStack alignItems="center" gap={6}>
@@ -801,7 +947,7 @@ export default function SearchScreen() {
                 </XStack>
               </>
             ) : null}
-          </YStack>
+          </ScrollView>
         )}
       </YStack>
 
@@ -841,6 +987,15 @@ const styles = StyleSheet.create({
     left: 16,
     right: 16,
     alignItems: 'center',
+  },
+  historyWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: HISTORY_CHIP_GAP,
+  },
+  historyCollapsed: {
+    maxHeight: HISTORY_CHIP_HEIGHT * 2 + HISTORY_CHIP_GAP,
+    overflow: 'hidden',
   },
   miniDockInner: {
     width: '100%',
