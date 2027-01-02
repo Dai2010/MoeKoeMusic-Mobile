@@ -12,6 +12,7 @@ import { useSyncExternalStore } from 'react';
 import { sizedImage } from '@/lib/format';
 
 import { fetchPlaylistTracks } from '@/features/playlist/playlist-api';
+import { listenSyncFlushNow, listenSyncSetActive } from '@/features/account/listen-sync';
 
 import { loadLyricLines } from './lyrics';
 import { resolveSongSource } from './song-url';
@@ -549,6 +550,9 @@ function handlePlaybackStatus(status: AudioStatus) {
   const state = playerStore.getState();
   const playing = status.playing;
   const buffering = status.isBuffering && !status.playing;
+  listenSyncSetActive(
+    playing && currentTrackLoaded && Boolean(state.track) && state.track?.source !== 'cloud'
+  );
   if (state.playing !== playing || state.buffering !== buffering) {
     playerStore.setState({ playing, buffering });
     if (!playing) {
@@ -615,6 +619,7 @@ async function loadTrackAt(index: number, options?: { autoplay?: boolean; startA
     advanceTimer = null;
   }
 
+  listenSyncSetActive(false);
   const sequence = ++loadSequence;
   currentTrackLoaded = false;
   const startAtMs = Math.max(0, options?.startAtMs ?? 0);
@@ -960,6 +965,8 @@ export const playerActions = {
   },
 
   clearQueue() {
+    listenSyncSetActive(false);
+    listenSyncFlushNow();
     loadSequence += 1;
     queueGeneration += 1;
     currentTrackLoaded = false;

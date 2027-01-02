@@ -413,6 +413,19 @@ export default function MeScreen() {
                       numberOfLines={1}>
                       {profile.nickname}
                     </Text>
+                    {profile.listenLevel > 0 ? (
+                      <Text
+                        color={palette.textSecondary}
+                        backgroundColor={palette.cardAlt}
+                        fontSize={10}
+                        fontWeight="800"
+                        paddingHorizontal={7}
+                        paddingVertical={2.5}
+                        borderRadius={7}
+                        overflow="hidden">
+                        Lv.{profile.listenLevel}
+                      </Text>
+                    ) : null}
                     {profile.isVip ? (
                       <Text
                         color={palette.vip}

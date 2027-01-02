@@ -2,6 +2,8 @@ import { pickNumber, pickStringLike, pickText, toRecord, toRecords } from '@/lib
 import { sizedImage } from '@/lib/format';
 import { bootstrapMobileApi, getApiSession, mobileApi } from '@/lib/kugou-api';
 
+import { fetchListenGrade } from './listen-time-api';
+
 export type UserProfile = {
   userid: string;
   nickname: string;
@@ -11,6 +13,7 @@ export type UserProfile = {
   fans: number;
   follows: number;
   listenMinutes: number;
+  listenLevel: number;
   isVip: boolean;
   vipLabel: string;
 };
@@ -22,9 +25,10 @@ export function isLoggedIn(): boolean {
 
 export async function fetchUserProfile(): Promise<UserProfile> {
   await bootstrapMobileApi();
-  const [detailResult, vipResult] = await Promise.allSettled([
+  const [detailResult, vipResult, gradeResult] = await Promise.allSettled([
     mobileApi.user_detail({}),
     mobileApi.user_vip_detail({}),
+    fetchListenGrade(),
   ]);
 
   if (detailResult.status === 'rejected') {
@@ -47,6 +51,8 @@ export async function fetchUserProfile(): Promise<UserProfile> {
     }
   }
 
+  const listenGrade = gradeResult.status === 'fulfilled' ? gradeResult.value : null;
+
   return {
     userid: pickStringLike(data.userid, session.userid),
     nickname: pickText(data.nickname, `用户 ${session.userid ?? ''}`),
@@ -55,7 +61,10 @@ export async function fetchUserProfile(): Promise<UserProfile> {
     signature: pickText(data.descri),
     fans: pickNumber(data.fans),
     follows: pickNumber(data.follows),
-    listenMinutes: pickNumber(data.duration),
+    listenMinutes: listenGrade
+      ? Math.round(listenGrade.seconds / 60)
+      : pickNumber(data.duration),
+    listenLevel: listenGrade ? listenGrade.level : pickNumber(data.p_grade),
     isVip,
     vipLabel,
   };
