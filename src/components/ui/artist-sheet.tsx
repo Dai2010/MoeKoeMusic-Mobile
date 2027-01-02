@@ -7,7 +7,7 @@ import { Sheet, Spinner, Text, XStack, YStack } from 'tamagui';
 import { Artwork } from '@/components/ui/artwork';
 import { showToast } from '@/components/ui/toast';
 import { isLoggedIn } from '@/features/account/user-api';
-import { resolveArtistByName, splitArtistNames } from '@/features/artist/artist-api';
+import { resolveArtistEntries } from '@/features/artist/artist-api';
 import {
   fetchFollowedArtists,
   followArtist,
@@ -52,31 +52,31 @@ export function ArtistSheet({ open, onOpenChange, artistText }: ArtistSheetProps
       return;
     }
 
-    const names = splitArtistNames(artistText);
-    if (!names.length) {
+    const trimmed = artistText.trim();
+    if (!trimmed) {
       setRows([]);
       return;
     }
 
     let cancelled = false;
-    setRows(
-      names.map((name, index) => ({
-        key: `${index}-${name}`,
-        name,
+    setRows([
+      {
+        key: `loading-${trimmed}`,
+        name: trimmed,
         id: null,
         avatarUrl: null,
         followed: false,
         followBusy: false,
         resolving: true,
-      }))
-    );
+      },
+    ]);
 
     void (async () => {
       const followedPromise = isLoggedIn()
         ? fetchFollowedArtists().catch(() => [])
         : Promise.resolve([]);
-      const [resolved, followed] = await Promise.all([
-        Promise.all(names.map((name) => resolveArtistByName(name).catch(() => null))),
+      const [entries, followed] = await Promise.all([
+        resolveArtistEntries(trimmed).catch(() => []),
         followedPromise,
       ]);
       if (cancelled) {
@@ -85,11 +85,11 @@ export function ArtistSheet({ open, onOpenChange, artistText }: ArtistSheetProps
 
       const followedIds = new Set(followed.map((item) => item.id));
       setRows(
-        names.map((name, index) => {
-          const artist = resolved[index];
+        entries.map((entry, index) => {
+          const artist = entry.artist;
           return {
-            key: `${index}-${name}`,
-            name,
+            key: `${index}-${entry.name}`,
+            name: entry.name,
             id: artist?.id ?? null,
             avatarUrl: artist?.avatarUrl ?? null,
             followed: artist ? followedIds.has(artist.id) : false,
