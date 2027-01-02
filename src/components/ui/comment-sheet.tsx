@@ -21,6 +21,7 @@ import {
   fetchSongComments,
   sendFloorReply,
   sendSongComment,
+  setCommentLike,
   uploadCommentImage,
   type CommentImage,
   type SongComment,
@@ -30,6 +31,7 @@ import { usePalette } from '@/hooks/use-palette';
 import { formatPlayCount } from '@/lib/format';
 
 const PAGE_SIZE = 20;
+const COMMENT_LIKE_COLOR = '#FF3B5C';
 
 type CommentSheetProps = {
   open: boolean;
@@ -88,10 +90,12 @@ function CommentAvatar({ uri, size = 36 }: { uri: string | null; size?: number }
 function CommentRow({
   item,
   onReply,
+  onLike,
   onImagePress,
 }: {
   item: SongComment;
   onReply?: (comment: SongComment) => void;
+  onLike?: (comment: SongComment) => void;
   onImagePress?: (images: CommentImage[], index: number) => void;
 }) {
   const palette = usePalette();
@@ -149,9 +153,20 @@ function CommentRow({
         ) : null}
 
         <XStack alignItems="center" gap={16} marginTop={2}>
-          <XStack alignItems="center" gap={4}>
-            <Ionicons name="heart-outline" size={13} color={palette.textTertiary} />
-            <Text color={palette.textTertiary} fontSize={11.5}>
+          <XStack
+            alignItems="center"
+            gap={4}
+            transition="quickest"
+            pressStyle={{ opacity: 0.6, scale: 0.94 }}
+            onPress={() => onLike?.(item)}>
+            <Ionicons
+              name={item.liked ? 'heart' : 'heart-outline'}
+              size={13.5}
+              color={item.liked ? COMMENT_LIKE_COLOR : palette.textTertiary}
+            />
+            <Text
+              color={item.liked ? COMMENT_LIKE_COLOR : palette.textTertiary}
+              fontSize={11.5}>
               {formatPlayCount(item.likeCount) || '0'}
             </Text>
           </XStack>
@@ -243,11 +258,13 @@ export function CommentSheet({ open, onOpenChange, track }: CommentSheetProps) {
   );
   const [viewerIndex, setViewerIndex] = useState(0);
   const replySeqRef = useRef(0);
+  const likingIdsRef = useRef<Set<string>>(new Set());
 
   const openKey = open ? `${track?.hash ?? ''}|${mixsongid}` : '';
   if (openKey !== sessionKey) {
     setSessionKey(openKey);
     if (openKey) {
+      likingIdsRef.current.clear();
       setLoggedIn(isLoggedIn());
       setImageViewer(null);
       setViewerIndex(0);
@@ -433,6 +450,71 @@ export function CommentSheet({ open, onOpenChange, track }: CommentSheetProps) {
       if (seq === replySeqRef.current) {
         setReplyLoadingMore(false);
       }
+    }
+  }
+
+  function applyCommentLiked(scope: 'comments' | 'replies', id: string, liked: boolean) {
+    const update = (previous: SongComment[]) =>
+      previous.map((item) => {
+        if (item.id !== id || item.liked === liked) {
+          return item;
+        }
+        return {
+          ...item,
+          liked,
+          likeCount: Math.max(0, item.likeCount + (liked ? 1 : -1)),
+        };
+      });
+
+    if (scope === 'replies') {
+      setReplies(update);
+    } else {
+      setComments(update);
+    }
+  }
+
+  async function handleToggleLike(comment: SongComment, scope: 'comments' | 'replies') {
+    if (!loggedIn) {
+      onOpenChange(false);
+      router.push('/login');
+      return;
+    }
+    if (!mixsongid) {
+      showToast('这首歌暂不支持评论');
+      return;
+    }
+
+    const targetSpecialId = comment.specialChildId || specialId;
+    if (!targetSpecialId) {
+      showToast('无法点赞该评论');
+      return;
+    }
+
+    const likeKey = `${scope}:${comment.id}`;
+    if (likingIdsRef.current.has(likeKey)) {
+      return;
+    }
+
+    const nextLiked = !comment.liked;
+    const tid = scope === 'replies' && replyTarget ? replyTarget.id : comment.id;
+    likingIdsRef.current.add(likeKey);
+    applyCommentLiked(scope, comment.id, nextLiked);
+
+    try {
+      await setCommentLike({
+        specialId: targetSpecialId,
+        tid,
+        cid: comment.id,
+        reply: scope === 'replies',
+        liked: nextLiked,
+      });
+    } catch (error) {
+      applyCommentLiked(scope, comment.id, comment.liked);
+      showToast(
+        error instanceof Error ? error.message : nextLiked ? '点赞失败' : '取消点赞失败'
+      );
+    } finally {
+      likingIdsRef.current.delete(likeKey);
     }
   }
 
@@ -749,7 +831,13 @@ export function CommentSheet({ open, onOpenChange, track }: CommentSheetProps) {
                         </Text>
                       ) : null
                     }
-                    renderItem={({ item }) => <CommentRow item={item} onImagePress={openImage} />}
+                    renderItem={({ item }) => (
+                      <CommentRow
+                        item={item}
+                        onImagePress={openImage}
+                        onLike={(comment) => void handleToggleLike(comment, 'replies')}
+                      />
+                    )}
                   />
                 )
               ) : status === 'loading' || status === 'idle' ? (
@@ -789,7 +877,12 @@ export function CommentSheet({ open, onOpenChange, track }: CommentSheetProps) {
                     ) : null
                   }
                   renderItem={({ item }) => (
-                    <CommentRow item={item} onReply={openReplies} onImagePress={openImage} />
+                    <CommentRow
+                      item={item}
+                      onReply={openReplies}
+                      onImagePress={openImage}
+                      onLike={(comment) => void handleToggleLike(comment, 'comments')}
+                    />
                   )}
                 />
               )}

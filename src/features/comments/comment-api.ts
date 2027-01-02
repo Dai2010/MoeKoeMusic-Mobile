@@ -37,6 +37,7 @@ export type SongComment = {
   parentId: string;
   replyToUserId: string;
   replyToName: string;
+  liked: boolean;
   likeCount: number;
   replyCount: number;
   images: CommentImage[];
@@ -80,6 +81,14 @@ export type UploadCommentImageParams = {
   mimeType?: string;
   width?: number;
   height?: number;
+};
+
+export type CommentLikeParams = {
+  specialId: string;
+  tid: string;
+  cid?: string;
+  reply?: boolean;
+  liked: boolean;
 };
 
 const REPLY_QUOTE_MARKER = '//@';
@@ -141,6 +150,10 @@ function parseImages(value: unknown): CommentImage[] {
     .filter((image) => Boolean(image.url));
 }
 
+function pickLikedFlag(...values: unknown[]): boolean {
+  return values.some((value) => value === true || value === 'true' || pickNumber(value) > 0);
+}
+
 function mapComment(item: Record<string, unknown>): SongComment | null {
   const id = pickStringLike(item.id);
   const rawContent = pickText(item.content);
@@ -166,6 +179,14 @@ function mapComment(item: Record<string, unknown>): SongComment | null {
     parentId: parentPid > 0 ? String(parentPid) : '',
     replyToUserId: pickStringLike(item.puser_id),
     replyToName: parsed.replyToName,
+    liked: pickLikedFlag(
+      like.haslike,
+      like.islike,
+      like.is_like,
+      item.haslike,
+      item.islike,
+      item.is_like
+    ),
     likeCount: pickNumber(like.count, like.likenum, item.like_count, item.like_num),
     replyCount: pickNumber(item.reply_num, item.comments_num, item.reply_count),
     images,
@@ -420,6 +441,56 @@ export async function sendFloorReply(params: SendFloorReplyParams): Promise<void
       tid: params.tid,
       is_t: pid === '0' ? 1 : 0,
       pid: Number(pid) || 0,
+    }),
+    cookie,
+    clearDefaultParams: true,
+    notSignature: true,
+    headers: {
+      'x-router': COMMENT_HOST,
+    },
+  });
+
+  assertSendResult(response);
+}
+
+export async function setCommentLike(params: CommentLikeParams): Promise<void> {
+  const cookie = requireLoginCookie();
+  const tid = params.tid.trim();
+  const cid = params.cid?.trim() || tid;
+  if (!params.specialId || !tid) {
+    throw new Error('无法点赞该评论');
+  }
+
+  const { clienttime, mid, token, userid, dfid, uuid } = getCommentIdentity(cookie);
+  const { appid, clientver } = getPlatformAppCredentials();
+  const isReply = Boolean(params.reply);
+  const action = isReply
+    ? params.liked
+      ? 'commentsv2/addreplylike'
+      : 'commentsv2/delreplylike'
+    : params.liked
+      ? 'commentsv2/addlike'
+      : 'commentsv2/dellike';
+
+  const response = await createRequest({
+    url: '/index.php',
+    method: 'POST',
+    params: compactQuery({
+      r: action,
+      code: SONG_COMMENT_CODE,
+      childrenid: params.specialId,
+      cid,
+      tid,
+      kugouid: userid,
+      ver: 6,
+      clienttoken: token,
+      appid,
+      clientver,
+      mid,
+      clienttime,
+      key: signParamsKey(`${clienttime}${mid}`),
+      uuid,
+      dfid,
     }),
     cookie,
     clearDefaultParams: true,
