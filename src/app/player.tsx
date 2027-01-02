@@ -1,6 +1,6 @@
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   BackHandler,
@@ -31,7 +31,12 @@ import { QueueSheet } from '@/components/ui/queue-sheet';
 import { showToast, ToastHost } from '@/components/ui/toast';
 import { TrackActionsSheet } from '@/components/ui/track-actions-sheet';
 import { libraryActions, useIsLiked } from '@/features/library/store';
-import { playerActions, usePlayer, usePlayerProgress } from '@/features/player/store';
+import {
+  playerActions,
+  setPlayerScreenVisible,
+  usePlayer,
+  usePlayerProgress,
+} from '@/features/player/store';
 import type { PlayMode } from '@/features/player/types';
 import { useIsDark, usePalette } from '@/hooks/use-palette';
 import { formatClock } from '@/lib/format';
@@ -168,6 +173,13 @@ export default function PlayerScreen() {
     // 提前加载歌单库,让心形按钮反映真实喜欢状态
     void libraryActions.ensure().catch(() => undefined);
   }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      setPlayerScreenVisible(true);
+      return () => setPlayerScreenVisible(false);
+    }, [])
+  );
 
   useEffect(() => {
     const task = InteractionManager.runAfterInteractions(() => setLyricsMounted(true));

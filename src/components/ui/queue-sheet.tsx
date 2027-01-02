@@ -53,6 +53,7 @@ function QueueRowContent({
   onPress,
   onRemove,
 }: QueueRowContentProps) {
+  const dimmed = Boolean(track.unavailable);
   return (
     <XStack
       flex={1}
@@ -61,6 +62,7 @@ function QueueRowContent({
       paddingHorizontal={12}
       borderRadius={14}
       backgroundColor={active ? palette.accentSoft : 'transparent'}
+      opacity={dimmed ? (active ? 0.62 : 0.4) : 1}
       transition="quickest"
       pressStyle={{ opacity: 0.65 }}
       onPress={onPress}>
@@ -235,6 +237,13 @@ export function QueueSheet({ open, onOpenChange }: QueueSheetProps) {
   const { queue, index: currentIndex, mode } = usePlayer();
   const [order, setOrder] = useState<number[] | null>(null);
   const [dragFrom, setDragFrom] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (!open) {
+      return;
+    }
+    void playerActions.refreshQueueAvailability();
+  }, [open, queue]);
 
   const rawY = useSharedValue(0);
   const originSlot = useSharedValue(0);
@@ -483,6 +492,21 @@ export function QueueSheet({ open, onOpenChange }: QueueSheetProps) {
   const initialRows = renderAllRows ? queue.length : Math.max(24, visibleRows + 18);
   const batchRows = renderAllRows ? queue.length : 64;
 
+  const scrollToCurrent = useCallback(() => {
+    if (dragFromRef.current !== null) {
+      return;
+    }
+    const targetSlot = displayRows.findIndex((row) => row.sourceIndex === currentIndex);
+    if (targetSlot < 0) {
+      return;
+    }
+    const maxOffset = Math.max(0, contentHeightRef.current - listHeight);
+    const centeredOffset =
+      targetSlot * QUEUE_ITEM_HEIGHT - Math.max(0, (listHeight - QUEUE_ITEM_HEIGHT) / 2);
+    const offset = Math.min(maxOffset, Math.max(0, centeredOffset));
+    listRef.current?.scrollToOffset({ offset, animated: true });
+  }, [currentIndex, displayRows, listHeight]);
+
   const dragTrack = dragFrom !== null ? queue[dragFrom] : undefined;
   const dragDisplayIndex =
     dragFrom === null ? 0 : displayRows.findIndex((row) => row.sourceIndex === dragFrom);
@@ -522,23 +546,37 @@ export function QueueSheet({ open, onOpenChange }: QueueSheetProps) {
               {MODE_LABEL[mode]} · {queue.length} 首
             </Text>
           </YStack>
-          <XStack
-            alignItems="center"
-            gap={5}
-            paddingHorizontal={12}
-            paddingVertical={7}
-            borderRadius={999}
-            backgroundColor={palette.cardAlt}
-            transition="quickest"
-            pressStyle={{ opacity: 0.6 }}
-            onPress={() => {
-              playerActions.clearQueue();
-              onOpenChange(false);
-            }}>
-            <Ionicons name="trash-outline" size={14} color={palette.textSecondary} />
-            <Text color={palette.textSecondary} fontSize={12.5} fontWeight="600">
-              清空
-            </Text>
+          <XStack alignItems="center" gap={8}>
+            <XStack
+              width={30}
+              height={30}
+              borderRadius={15}
+              alignItems="center"
+              justifyContent="center"
+              backgroundColor={palette.cardAlt}
+              transition="quickest"
+              pressStyle={{ opacity: 0.6, scale: 0.92 }}
+              onPress={scrollToCurrent}>
+              <Ionicons name="locate" size={16} color={palette.textSecondary} />
+            </XStack>
+            <XStack
+              alignItems="center"
+              gap={5}
+              paddingHorizontal={12}
+              paddingVertical={7}
+              borderRadius={999}
+              backgroundColor={palette.cardAlt}
+              transition="quickest"
+              pressStyle={{ opacity: 0.6 }}
+              onPress={() => {
+                playerActions.clearQueue();
+                onOpenChange(false);
+              }}>
+              <Ionicons name="trash-outline" size={14} color={palette.textSecondary} />
+              <Text color={palette.textSecondary} fontSize={12.5} fontWeight="600">
+                清空
+              </Text>
+            </XStack>
           </XStack>
         </XStack>
 
