@@ -176,6 +176,19 @@ private const val LOCK_SCREEN_COMMAND_EVENT = "lockScreenCommand"`,
   return next;
 });
 
+patchFile('AudioPlayer.kt', 'setWakeMode(androidx.media3.common.C.WAKE_MODE_NETWORK)', (source) =>
+  replaceStrict(
+    source,
+    `    .setAudioAttributes(AudioAttributes.DEFAULT, false)
+    .setSeekForwardIncrementMs(SEEK_JUMP_INTERVAL_MS)`,
+    `    .setAudioAttributes(AudioAttributes.DEFAULT, false)
+    .setHandleAudioBecomingNoisy(true)
+    .setWakeMode(androidx.media3.common.C.WAKE_MODE_NETWORK)
+    .setSeekForwardIncrementMs(SEEK_JUMP_INTERVAL_MS)`,
+    'AudioPlayer 拔耳机暂停与网络唤醒锁'
+  )
+);
+
 patchFile('service/MetadataInjectingPlayer.kt', 'onSkipPrevious', (source) =>
   replaceStrict(
     source,
@@ -286,3 +299,23 @@ patchFile('service/AudioControlsService.kt', 'ACTION_SKIP_PREVIOUS', (source) =>
 
   return next;
 });
+
+patchFile(
+  'service/AudioControlsService.kt',
+  'this@AudioControlsService.buildContentIntent()?.let { setSessionActivity(it) }',
+  (source) =>
+    replaceStrict(
+      source,
+      `        val session = MediaSession.Builder(context, sessionPlayer)
+          .setCallback(AudioMediaSessionCallback())
+          .build()`,
+      `        val session = MediaSession.Builder(context, sessionPlayer)
+          .setCallback(AudioMediaSessionCallback())
+          .apply {
+            this@AudioControlsService.buildContentIntent()?.let { setSessionActivity(it) }
+          }
+          .build()`,
+      'AudioControlsService 媒体会话点击打开 App',
+      true
+    )
+);
