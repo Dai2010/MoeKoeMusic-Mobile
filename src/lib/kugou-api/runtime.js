@@ -2,7 +2,8 @@
 
 const { createRequest } = require('../../../api/util/request.js');
 const { calculateMid, generateWebGLHash, getGuid } = require('../../../api/util/util.js');
-const { signParamsKey } = require('../../../api/util/helper.js');
+const { signParamsKey, signatureAndroidParams } = require('../../../api/util/helper.js');
+const { cryptoMd5 } = require('../../../api/util/crypto.js');
 const apiConfig = require('../../../api/util/config.json');
 // qrcode 只安装在 api/node_modules 下，且其入口的图片渲染依赖 canvas/pngjs（RN 里不可用），
 // 这里直接引用纯 JS 的编码核心生成点阵，由 UI 层（QrCodeView）自行渲染。
@@ -29,5 +30,7 @@ module.exports = {
   getGuid,
   createQrMatrix,
   signParamsKey,
+  signatureAndroidParams,
+  cryptoMd5,
   getPlatformAppCredentials,
 };

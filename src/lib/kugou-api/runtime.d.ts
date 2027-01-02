@@ -12,4 +12,6 @@ export declare function generateWebGLHash(): string;
 export declare function getGuid(): string;
 export declare function createQrMatrix(text: string): QrMatrix;
 export declare function signParamsKey(data: string | number, appid?: string | number, clientver?: string | number): string;
+export declare function signatureAndroidParams(params: Record<string, unknown>, data?: string): string;
+export declare function cryptoMd5(data: string): string;
 export declare function getPlatformAppCredentials(): { appid: number; clientver: number };

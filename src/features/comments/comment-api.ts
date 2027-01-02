@@ -1,10 +1,23 @@
+import { Buffer } from 'buffer';
+
 import { pickNumber, pickStringLike, pickText, toRecord, toRecords } from '@/lib/api-parse';
 import { mobileApi } from '@/lib/kugou-api';
-import { createRequest, getPlatformAppCredentials, signParamsKey } from '@/lib/kugou-api/runtime';
+import {
+  createRequest,
+  cryptoMd5,
+  getPlatformAppCredentials,
+  signatureAndroidParams,
+  signParamsKey,
+} from '@/lib/kugou-api/runtime';
 import { getSessionSnapshot } from '@/lib/kugou-api/session';
 
 const SONG_COMMENT_CODE = 'fc4be23b4e972707f36b8a828a93ba8a';
 const COMMENT_HOST = 'm.comment.service.kugou.com';
+const COMMENT_IMAGE_BUCKET = 'cmtimg';
+const COMMENT_IMAGE_VERIFY_KEY = '7915f8a960727876';
+const COMMENT_IMAGE_AUTH_URL = 'https://gateway.kugou.com/bsstrackercdngz/v1/upload/auth';
+const COMMENT_IMAGE_UPLOAD_URL = 'https://bssul.service.kugou.com/v3/upload';
+const MAX_COMMENT_IMAGE_BYTES = 10 * 1024 * 1024;
 
 export type CommentImage = {
   url: string;
@@ -20,6 +33,10 @@ export type SongComment = {
   userPic: string | null;
   timeText: string;
   content: string;
+  isReply: boolean;
+  parentId: string;
+  replyToUserId: string;
+  replyToName: string;
   likeCount: number;
   replyCount: number;
   images: CommentImage[];
@@ -44,6 +61,7 @@ export type SendSongCommentParams = {
   specialId?: string;
   name?: string;
   title?: string;
+  images?: CommentImage[];
 };
 
 export type SendFloorReplyParams = {
@@ -52,7 +70,59 @@ export type SendFloorReplyParams = {
   tid: string;
   name?: string;
   content: string;
+  pid?: string;
+  replyUserName?: string;
+  replyContent?: string;
 };
+
+export type UploadCommentImageParams = {
+  base64: string;
+  mimeType?: string;
+  width?: number;
+  height?: number;
+};
+
+const REPLY_QUOTE_MARKER = '//@';
+
+function splitReplyQuote(content: string): { body: string; replyToName: string } {
+  const markerIndex = content.lastIndexOf(REPLY_QUOTE_MARKER);
+  if (markerIndex < 0) {
+    return { body: content, replyToName: '' };
+  }
+
+  const quote = content.slice(markerIndex + REPLY_QUOTE_MARKER.length);
+  const colonIndex = quote.indexOf(':');
+  if (colonIndex <= 0) {
+    return { body: content, replyToName: '' };
+  }
+
+  const replyToName = quote.slice(0, colonIndex).trim();
+  const body = content.slice(0, markerIndex).trimEnd();
+  if (!replyToName || !body) {
+    return { body: content, replyToName: '' };
+  }
+
+  return { body, replyToName };
+}
+
+function normalizeSendImages(images: CommentImage[] | undefined) {
+  return (images ?? [])
+    .map((image) => {
+      const url = image.url.trim();
+      if (!/^https?:\/\//i.test(url)) {
+        return null;
+      }
+      return {
+        url,
+        ...(image.width && image.width > 0 ? { width: Math.round(image.width) } : {}),
+        ...(image.height && image.height > 0 ? { height: Math.round(image.height) } : {}),
+        mark: 1,
+        scalable: true,
+      };
+    })
+    .filter((image): image is NonNullable<typeof image> => Boolean(image))
+    .slice(0, 9);
+}
 
 function parseImages(value: unknown): CommentImage[] {
   return toRecords(value)
@@ -73,12 +143,15 @@ function parseImages(value: unknown): CommentImage[] {
 
 function mapComment(item: Record<string, unknown>): SongComment | null {
   const id = pickStringLike(item.id);
-  const content = pickText(item.content);
+  const rawContent = pickText(item.content);
   const images = parseImages(item.images);
-  if (!id || (!content && !images.length)) {
+  if (!id || (!rawContent && !images.length)) {
     return null;
   }
 
+  const isReply = pickNumber(item.is_reply) === 1;
+  const parsed = isReply ? splitReplyQuote(rawContent) : { body: rawContent, replyToName: '' };
+  const parentPid = pickNumber(item.pid);
   const like = toRecord(item.like);
 
   return {
@@ -88,7 +161,11 @@ function mapComment(item: Record<string, unknown>): SongComment | null {
     userName: pickText(item.user_name, item.nickname) || '匿名用户',
     userPic: pickText(item.user_pic, item.avatar) || null,
     timeText: pickText(item.addtime, item.time),
-    content,
+    content: parsed.body,
+    isReply,
+    parentId: parentPid > 0 ? String(parentPid) : '',
+    replyToUserId: pickStringLike(item.puser_id),
+    replyToName: parsed.replyToName,
     likeCount: pickNumber(like.count, like.likenum, item.like_count, item.like_num),
     replyCount: pickNumber(item.reply_num, item.comments_num, item.reply_count),
     images,
@@ -240,7 +317,8 @@ function assertSendResult(response: { status: number; body: unknown }): void {
 export async function sendSongComment(params: SendSongCommentParams): Promise<void> {
   const cookie = requireLoginCookie();
   const content = params.content.trim();
-  if (!content) {
+  const images = normalizeSendImages(params.images);
+  if (!content && !images.length) {
     throw new Error('评论内容不能为空');
   }
   if (!params.mixsongid) {
@@ -258,7 +336,7 @@ export async function sendSongComment(params: SendSongCommentParams): Promise<vo
     content,
     album_audio_id: params.mixsongid,
     ...(params.title ? { title: params.title } : {}),
-    images: [],
+    images,
   };
   const data = JSON.stringify({ data: contentData });
 
@@ -312,6 +390,13 @@ export async function sendFloorReply(params: SendFloorReplyParams): Promise<void
 
   const { clienttime, mid, token, userid, dfid, uuid } = getCommentIdentity(cookie);
   const { appid, clientver } = getPlatformAppCredentials();
+  const pid = params.pid?.trim() || '0';
+  const replyUserName = params.replyUserName?.trim() ?? '';
+  const replyContent = params.replyContent ?? '';
+  const taggedContent =
+    replyUserName && replyContent && !content.includes(REPLY_QUOTE_MARKER)
+      ? `${content}${REPLY_QUOTE_MARKER}${replyUserName}:${replyContent}`
+      : content;
 
   const response = await createRequest({
     url: '/index.php',
@@ -331,10 +416,10 @@ export async function sendFloorReply(params: SendFloorReplyParams): Promise<void
       key: signParamsKey(`${clienttime}${mid}`),
       uuid,
       dfid,
-      content,
+      content: taggedContent,
       tid: params.tid,
-      is_t: 1,
-      pid: 0,
+      is_t: pid === '0' ? 1 : 0,
+      pid: Number(pid) || 0,
     }),
     cookie,
     clearDefaultParams: true,
@@ -345,4 +430,165 @@ export async function sendFloorReply(params: SendFloorReplyParams): Promise<void
   });
 
   assertSendResult(response);
+}
+
+function decodeCommentImage(base64Input: string): { buffer: Buffer; ext: 'jpg' | 'png' | 'webp' } {
+  const raw = base64Input.trim();
+  if (!raw) {
+    throw new Error('图片数据无效');
+  }
+  const comma = raw.startsWith('data:') ? raw.indexOf(',') : -1;
+  const base64 = (comma >= 0 ? raw.slice(comma + 1) : raw).replace(/\s/g, '');
+  if (!base64) {
+    throw new Error('图片数据无效');
+  }
+
+  const buffer = Buffer.from(base64, 'base64');
+  if (!buffer.length) {
+    throw new Error('图片数据无效');
+  }
+  if (buffer.length > MAX_COMMENT_IMAGE_BYTES) {
+    throw new Error('图片不能超过 10MB');
+  }
+
+  const head = buffer.toString('hex', 0, 12).toLowerCase();
+  if (head.startsWith('ffd8ff')) {
+    return { buffer, ext: 'jpg' };
+  }
+  if (head.startsWith('89504e47')) {
+    return { buffer, ext: 'png' };
+  }
+  if (head.startsWith('52494646') && buffer.toString('latin1', 8, 12) === 'WEBP') {
+    return { buffer, ext: 'webp' };
+  }
+  throw new Error('仅支持 JPG、PNG、WebP 图片');
+}
+
+function uploadErrorMessage(error: unknown, fallback: string): string {
+  const body = toRecord((error as { body?: unknown } | null)?.body);
+  return pickText(body.msg, body.message, body.error_msg) || (error instanceof Error ? error.message : fallback);
+}
+
+function assertUploadBody(body: Record<string, unknown>, fallback: string): void {
+  const errorCode = body.error_code;
+  const hasErrorCode = errorCode !== undefined && errorCode !== null && pickNumber(errorCode) !== 0;
+  if (pickNumber(body.status) !== 1 || hasErrorCode) {
+    throw new Error(pickText(body.msg, body.message, body.error_msg) || fallback);
+  }
+}
+
+async function requestCommentImageAuthorization(
+  identity: ReturnType<typeof getCommentIdentity>
+): Promise<string> {
+  const { appid, clientver } = getPlatformAppCredentials();
+  const params: Record<string, unknown> = {
+    bucket: COMMENT_IMAGE_BUCKET,
+    filename: '',
+    method: 'POST',
+    loginType: '1',
+    extranet: '1',
+    buVerifyCode: cryptoMd5(`${appid}${COMMENT_IMAGE_BUCKET}${COMMENT_IMAGE_VERIFY_KEY}`),
+    userid: identity.userid,
+    token: identity.token,
+    version: clientver,
+    dfid: identity.dfid,
+    mid: identity.mid,
+    uuid: identity.uuid,
+    appid,
+    clientver,
+    clienttime: String(Math.floor(Date.now() / 1000)),
+  };
+  params.signature = signatureAndroidParams(params, '');
+  const uploadUa = `Android15-AndroidPhone-${clientver}-201-0-UploadImageComment-wifi`;
+  const response = await createRequest({
+    baseURL: 'https://gateway.kugou.com',
+    url: '/bsstrackercdngz/v1/upload/auth',
+    method: 'GET',
+    params,
+    clearDefaultParams: true,
+    notSignature: true,
+    headers: {
+      'User-Agent': uploadUa,
+      'KG-RC': '1',
+      'KG-Rec': '1',
+    },
+  });
+  const body = toRecord(response.body);
+  assertUploadBody(body, '获取图片上传授权失败');
+  const authorization = pickText(toRecord(body.data).authorization);
+  if (!authorization) {
+    throw new Error('获取图片上传授权失败');
+  }
+  return authorization;
+}
+
+async function uploadCommentImageBuffer(
+  identity: ReturnType<typeof getCommentIdentity>,
+  image: { buffer: Buffer; ext: 'jpg' | 'png' | 'webp' },
+  authorization: string
+): Promise<string> {
+  const { appid, clientver } = getPlatformAppCredentials();
+  const params: Record<string, unknown> = {
+    bucket: COMMENT_IMAGE_BUCKET,
+    extendname: image.ext,
+    authorization,
+    use_ext: '1',
+    body_empty: '1',
+    userid: identity.userid,
+    token: identity.token,
+    dfid: identity.dfid,
+    mid: identity.mid,
+    uuid: identity.uuid,
+    appid,
+    clientver,
+    clienttime: String(Math.floor(Date.now() / 1000)),
+  };
+  params.signature = signatureAndroidParams(params, '');
+  const uploadUa = `Android15-AndroidPhone-${clientver}-201-0-UploadImageComment-wifi`;
+  const response = await createRequest({
+    baseURL: 'https://bssul.service.kugou.com',
+    url: '/v3/upload',
+    method: 'POST',
+    params,
+    data: image.buffer,
+    clearDefaultParams: true,
+    notSignature: true,
+    headers: {
+      Authorization: authorization,
+      'Content-Type': 'image/*',
+      'User-Agent': uploadUa,
+      'KG-RC': '1',
+      'KG-Rec': '1',
+    },
+  });
+  const body = toRecord(response.body);
+  assertUploadBody(body, '图片上传失败');
+  const data = toRecord(body.data);
+  const bucket = pickText(data['x-bss-bucket']);
+  const filename = pickText(data['x-bss-filename']);
+  if (!bucket || !filename) {
+    throw new Error('图片上传失败');
+  }
+  return `https://${bucket}bssdl.kugou.com/${filename}`;
+}
+
+export async function uploadCommentImage(params: UploadCommentImageParams): Promise<CommentImage> {
+  const cookie = requireLoginCookie();
+  const identity = getCommentIdentity(cookie);
+  const image = decodeCommentImage(params.base64);
+
+  try {
+    const authorization = await requestCommentImageAuthorization(identity);
+    const url = await uploadCommentImageBuffer(identity, image, authorization);
+    const result: CommentImage = { url };
+    if (params.width && params.width > 0) {
+      result.width = Math.round(params.width);
+    }
+    if (params.height && params.height > 0) {
+      result.height = Math.round(params.height);
+    }
+    return result;
+  } catch (error) {
+    throw new Error(uploadErrorMessage(error, '图片上传失败'));
+  }
 }

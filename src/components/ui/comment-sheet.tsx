@@ -1,5 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
+import * as ImagePicker from 'expo-image-picker';
 import { useRouter } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import {
@@ -20,6 +21,7 @@ import {
   fetchSongComments,
   sendFloorReply,
   sendSongComment,
+  uploadCommentImage,
   type CommentImage,
   type SongComment,
 } from '@/features/comments/comment-api';
@@ -36,6 +38,14 @@ type CommentSheetProps = {
 };
 
 type LoadStatus = 'idle' | 'loading' | 'ready' | 'error';
+
+type PendingCommentImage = {
+  uri: string;
+  base64: string;
+  width: number;
+  height: number;
+  mimeType: string;
+};
 
 function formatCommentTime(value: string): string {
   const text = value.trim();
@@ -98,6 +108,15 @@ function CommentRow({
             {formatCommentTime(item.timeText)}
           </Text>
         </XStack>
+
+        {item.isReply && item.replyToName ? (
+          <Text color={palette.textTertiary} fontSize={12.5} numberOfLines={1}>
+            回复{' '}
+            <Text color={palette.accent} fontWeight="600">
+              @{item.replyToName}
+            </Text>
+          </Text>
+        ) : null}
 
         {item.content ? (
           <Text color={palette.text} fontSize={14.5} lineHeight={21}>
@@ -218,6 +237,7 @@ export function CommentSheet({ open, onOpenChange, track }: CommentSheetProps) {
 
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
+  const [pendingImages, setPendingImages] = useState<PendingCommentImage[]>([]);
   const [imageViewer, setImageViewer] = useState<{ images: CommentImage[]; index: number } | null>(
     null
   );
@@ -240,6 +260,7 @@ export function CommentSheet({ open, onOpenChange, track }: CommentSheetProps) {
       setReplyErrorMsg('');
       setInput('');
       setSending(false);
+      setPendingImages([]);
       setComments([]);
       setTotal(0);
       setPage(1);
@@ -342,6 +363,7 @@ export function CommentSheet({ open, onOpenChange, track }: CommentSheetProps) {
     setReplyLoadingMore(false);
     setReplyStatus('loading');
     setInput('');
+    setPendingImages([]);
 
     fetchCommentReplies({
       mixsongid,
@@ -375,6 +397,7 @@ export function CommentSheet({ open, onOpenChange, track }: CommentSheetProps) {
     setReplyLoadingMore(false);
     setReplyStatus('idle');
     setInput('');
+    setPendingImages([]);
   }
 
   async function loadMoreReplies() {
@@ -424,8 +447,9 @@ export function CommentSheet({ open, onOpenChange, track }: CommentSheetProps) {
     }
 
     const content = input.trim();
-    if (!content) {
-      showToast('请输入评论内容');
+    const hasImages = !replyTarget && pendingImages.length > 0;
+    if (!content && !hasImages) {
+      showToast(replyTarget ? '请输入回复内容' : '请输入评论内容或选择图片');
       return;
     }
     if (!mixsongid) {
@@ -443,6 +467,8 @@ export function CommentSheet({ open, onOpenChange, track }: CommentSheetProps) {
           tid: replyTarget.id,
           name: replyTarget.specialChildName || resourceName,
           content,
+          replyUserName: replyTarget.userName,
+          replyContent: replyTarget.content,
         });
         setInput('');
         showToast('回复已发布');
@@ -466,14 +492,27 @@ export function CommentSheet({ open, onOpenChange, track }: CommentSheetProps) {
           )
         );
       } else {
+        const uploadedImages: CommentImage[] = [];
+        for (const image of pendingImages) {
+          uploadedImages.push(
+            await uploadCommentImage({
+              base64: image.base64,
+              mimeType: image.mimeType,
+              width: image.width,
+              height: image.height,
+            })
+          );
+        }
         await sendSongComment({
           mixsongid,
           content,
           specialId: specialId || undefined,
           name: resourceName || undefined,
           title: track?.title,
+          images: uploadedImages,
         });
         setInput('');
+        setPendingImages([]);
         showToast('评论已发布');
         const result = await fetchSongComments({ mixsongid, page: 1, pagesize: PAGE_SIZE });
         setComments(result.comments);
@@ -488,6 +527,61 @@ export function CommentSheet({ open, onOpenChange, track }: CommentSheetProps) {
     } finally {
       setSending(false);
     }
+  }
+
+  async function pickImages() {
+    if (sending || replyTarget) {
+      return;
+    }
+    const remaining = 9 - pendingImages.length;
+    if (remaining <= 0) {
+      showToast('最多添加 9 张图片');
+      return;
+    }
+
+    try {
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        allowsMultipleSelection: true,
+        selectionLimit: remaining,
+        base64: true,
+        quality: 0.7,
+      });
+      if (result.canceled) {
+        return;
+      }
+
+      const picked: PendingCommentImage[] = [];
+      for (const asset of result.assets) {
+        if (!asset.base64) {
+          continue;
+        }
+        if ((asset.fileSize ?? 0) > 10 * 1024 * 1024) {
+          showToast('单张图片不能超过 10MB');
+          continue;
+        }
+        picked.push({
+          uri: asset.uri,
+          base64: asset.base64,
+          width: asset.width ?? 0,
+          height: asset.height ?? 0,
+          mimeType: asset.mimeType || 'image/jpeg',
+        });
+      }
+      if (!picked.length) {
+        if (result.assets.length > 0) {
+          showToast('图片读取失败');
+        }
+        return;
+      }
+      setPendingImages((previous) => [...previous, ...picked].slice(0, 9));
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : '选择图片失败');
+    }
+  }
+
+  function removePendingImage(index: number) {
+    setPendingImages((previous) => previous.filter((_, itemIndex) => itemIndex !== index));
   }
 
   function openImage(images: CommentImage[], index: number) {
@@ -736,7 +830,58 @@ export function CommentSheet({ open, onOpenChange, track }: CommentSheetProps) {
                 paddingBottom={bottomPadding}
                 borderTopWidth={StyleSheet.hairlineWidth}
                 borderTopColor={palette.border}>
+                {pendingImages.length ? (
+                  <XStack gap={8} flexWrap="wrap" marginBottom={8}>
+                    {pendingImages.map((image, index) => (
+                      <XStack
+                        key={`${image.uri}-${index}`}
+                        width={58}
+                        height={58}
+                        borderRadius={10}
+                        overflow="hidden"
+                        backgroundColor={palette.cardAlt}>
+                        <Image
+                          source={{ uri: image.uri }}
+                          style={StyleSheet.absoluteFill}
+                          contentFit="cover"
+                          transition={150}
+                        />
+                        <XStack
+                          position="absolute"
+                          top={2}
+                          right={2}
+                          width={18}
+                          height={18}
+                          borderRadius={9}
+                          alignItems="center"
+                          justifyContent="center"
+                          backgroundColor="rgba(0, 0, 0, 0.6)"
+                          pressStyle={{ opacity: 0.6 }}
+                          onPress={() => removePendingImage(index)}>
+                          <Ionicons name="close" size={12} color="#FFFFFF" />
+                        </XStack>
+                      </XStack>
+                    ))}
+                  </XStack>
+                ) : null}
                 <XStack alignItems="flex-end" gap={8}>
+                  {!replyTarget ? (
+                    <XStack
+                      width={40}
+                      height={40}
+                      borderRadius={20}
+                      alignItems="center"
+                      justifyContent="center"
+                      backgroundColor={palette.cardAlt}
+                      borderWidth={StyleSheet.hairlineWidth}
+                      borderColor={palette.border}
+                      opacity={sending ? 0.5 : 1}
+                      transition="quickest"
+                      pressStyle={{ opacity: 0.6, scale: 0.94 }}
+                      onPress={() => void pickImages()}>
+                      <Ionicons name="image-outline" size={20} color={palette.textSecondary} />
+                    </XStack>
+                  ) : null}
                   <TextInput
                     value={input}
                     onChangeText={setInput}
@@ -761,7 +906,11 @@ export function CommentSheet({ open, onOpenChange, track }: CommentSheetProps) {
                     alignItems="center"
                     justifyContent="center"
                     backgroundColor={palette.accent}
-                    opacity={input.trim() && !sending ? 1 : 0.5}
+                    opacity={
+                      (input.trim() || (!replyTarget && pendingImages.length > 0)) && !sending
+                        ? 1
+                        : 0.5
+                    }
                     transition="quickest"
                     pressStyle={{ opacity: 0.85 }}
                     onPress={() => void handleSend()}>
