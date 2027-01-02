@@ -53,7 +53,6 @@ function QueueRowContent({
   onPress,
   onRemove,
 }: QueueRowContentProps) {
-  const dimmed = Boolean(track.unavailable);
   return (
     <XStack
       flex={1}
@@ -62,7 +61,6 @@ function QueueRowContent({
       paddingHorizontal={12}
       borderRadius={14}
       backgroundColor={active ? palette.accentSoft : 'transparent'}
-      opacity={dimmed ? (active ? 0.62 : 0.4) : 1}
       transition="quickest"
       pressStyle={{ opacity: 0.65 }}
       onPress={onPress}>
@@ -237,13 +235,6 @@ export function QueueSheet({ open, onOpenChange }: QueueSheetProps) {
   const { queue, index: currentIndex, mode } = usePlayer();
   const [order, setOrder] = useState<number[] | null>(null);
   const [dragFrom, setDragFrom] = useState<number | null>(null);
-
-  useEffect(() => {
-    if (!open) {
-      return;
-    }
-    void playerActions.refreshQueueAvailability();
-  }, [open, queue]);
 
   const rawY = useSharedValue(0);
   const originSlot = useSharedValue(0);

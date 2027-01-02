@@ -15,7 +15,6 @@ import { sizedImage } from '@/lib/format';
 import { fetchPlaylistTracks } from '@/features/playlist/playlist-api';
 import { listenSyncFlushNow, listenSyncSetActive } from '@/features/account/listen-sync';
 
-import { fetchTrackAvailability, type TrackAvailabilityResult } from './availability-api';
 import { loadLyricLines } from './lyrics';
 import { PlaybackUnavailableError, resolveSongSource } from './song-url';
 import {
@@ -125,8 +124,6 @@ let queueDirty = false;
 let queueSource: PlayerQueueSource | null = null;
 /** 最近一次同步到的远端歌单曲目 hash 顺序，用来区分远端新增与用户手动删改。 */
 let queueSourceHashes: string[] = [];
-/** 本次进程内已确认过的版权状态（hash 大写 -> 是否无版权）。 */
-const availabilityCache = new Map<string, boolean>();
 /** 全屏播放页是否在前台，决定播放失败跳过时是否用 Toast 提醒。 */
 let playerScreenVisible = false;
 let lastPersistAt = 0;
@@ -180,45 +177,6 @@ function scheduleQueuePersist(delay = 500) {
     queuePersistTimer = null;
     persistQueueNow();
   }, delay);
-}
-
-/** 把已知的无版权状态补到新曲目上，避免队列刷新后置灰丢失。 */
-function applyKnownAvailability(track: PlayerTrack): PlayerTrack {
-  if (track.unavailable) {
-    availabilityCache.set(track.hash.toUpperCase(), true);
-    return track;
-  }
-  if (availabilityCache.get(track.hash.toUpperCase())) {
-    return { ...track, unavailable: true };
-  }
-  return track;
-}
-
-function stripUnavailable(track: PlayerTrack): PlayerTrack {
-  if (!track.unavailable) {
-    return track;
-  }
-  const next: PlayerTrack = { ...track };
-  delete next.unavailable;
-  return next;
-}
-
-function markTrackUnavailable(hash: string) {
-  const target = hash.toUpperCase();
-  availabilityCache.set(target, true);
-  const { queue } = playerStore.getState();
-  let changed = false;
-  const nextQueue = queue.map((item) => {
-    if (item.hash.toUpperCase() !== target || item.unavailable) {
-      return item;
-    }
-    changed = true;
-    return { ...item, unavailable: true };
-  });
-  if (changed) {
-    playerStore.setState({ queue: nextQueue });
-    scheduleQueuePersist(400);
-  }
 }
 
 function persistNow() {
@@ -315,7 +273,6 @@ function normalizeStoredTrack(value: unknown): PlayerTrack | null {
     track.durationMs = record.durationMs;
   }
   if (record.vip === true) track.vip = true;
-  if (record.unavailable === true) track.unavailable = true;
   if (record.quality === 'sq' || record.quality === 'hq') track.quality = record.quality;
   if (typeof record.fileid === 'string' && record.fileid) track.fileid = record.fileid;
   if (record.source === 'cloud') track.source = 'cloud';
@@ -384,17 +341,6 @@ async function refreshPlaylistQueue(
       return;
     }
 
-    const previousUnavailable = new Set(
-      state.queue
-        .filter((item) => item.unavailable)
-        .map((item) => item.hash.toUpperCase())
-    );
-    const withAvailability = (item: PlayerTrack): PlayerTrack =>
-      previousUnavailable.has(item.hash.toUpperCase()) ||
-      availabilityCache.get(item.hash.toUpperCase())
-        ? { ...item, unavailable: true }
-        : item;
-
     const previousSourceHashes = queueSourceHashes;
     const remoteHashes = tracks.map((item) => item.hash);
     const unmodified =
@@ -405,7 +351,7 @@ async function refreshPlaylistQueue(
     let nextIndex: number;
 
     if (unmodified) {
-      nextQueue = tracks.map(withAvailability);
+      nextQueue = tracks;
       nextIndex = tracks.findIndex((item) => item.hash === currentTrack.hash);
     } else {
       const remoteHashSet = new Set(remoteHashes);
@@ -432,7 +378,7 @@ async function refreshPlaylistQueue(
           continue;
         }
         seen.add(item.hash);
-        nextQueue.push(withAvailability(item));
+        nextQueue.push(item);
       }
 
       nextIndex = nextQueue.findIndex((item) => item.hash === currentTrack.hash);
@@ -746,11 +692,6 @@ async function loadTrackAt(index: number, options?: { autoplay?: boolean; startA
     const maxStreak = Math.min(currentQueue.length, 6);
     const willSkip = currentQueue.length > 1 && failStreak < maxStreak;
 
-    const unavailableError =
-      error instanceof PlaybackUnavailableError && error.message.includes('版权');
-    if (unavailableError) {
-      markTrackUnavailable(track.hash);
-    }
     if (!playerScreenVisible) {
       const reason =
         error instanceof PlaybackUnavailableError
@@ -826,7 +767,7 @@ export const playerActions = {
     startIndex = 0,
     source?: PlayerQueueSource | null
   ): Promise<number | null> {
-    const playable = tracks.filter((track) => track.hash).map(applyKnownAvailability);
+    const playable = tracks.filter((track) => track.hash);
     if (!playable.length) {
       return null;
     }
@@ -863,9 +804,7 @@ export const playerActions = {
     }
 
     const seen = new Set(queue.map((track) => track.hash));
-    const fresh = tracks
-      .filter((track) => track.hash && !seen.has(track.hash))
-      .map(applyKnownAvailability);
+    const fresh = tracks.filter((track) => track.hash && !seen.has(track.hash));
     if (fresh.length) {
       playerStore.setState({ queue: [...queue, ...fresh] });
       if (queueSource?.type === 'playlist') {
@@ -899,7 +838,7 @@ export const playerActions = {
     // 插播只是把歌插到当前曲目之后，不改变队列归属：
     // 歌单的后台补齐继续追加到队尾，顺序仍与歌单一致。
     const nextQueue = [...queue];
-    nextQueue.splice(index + 1, 0, applyKnownAvailability(track));
+    nextQueue.splice(index + 1, 0, track);
     failStreak = 0;
     playerStore.setState({ queue: nextQueue });
     scheduleQueuePersist(400);
@@ -1073,50 +1012,6 @@ export const playerActions = {
     });
     progressStore.setState(INITIAL_PROGRESS_STATE);
     void clearStoredPlayerState();
-  },
-
-  /** 批量核对队列歌曲版权，把无版权/地区受限的曲目标记为不可播（队列置灰）。 */
-  async refreshQueueAvailability() {
-    const { queue } = playerStore.getState();
-    const pending = queue
-      .filter((track) => track.source !== 'cloud')
-      .map((track) => track.hash.toUpperCase())
-      .filter((hash) => hash && !availabilityCache.has(hash));
-    if (!pending.length) {
-      return;
-    }
-
-    let result: TrackAvailabilityResult;
-    try {
-      result = await fetchTrackAvailability(pending);
-    } catch {
-      return;
-    }
-    if (!result.checked.size) {
-      return;
-    }
-    for (const hash of result.checked) {
-      availabilityCache.set(hash, result.unavailable.has(hash));
-    }
-
-    const { queue: currentQueue } = playerStore.getState();
-    let changed = false;
-    const nextQueue = currentQueue.map((track) => {
-      const key = track.hash.toUpperCase();
-      if (!result.checked.has(key)) {
-        return track;
-      }
-      const flagged = result.unavailable.has(key);
-      if (Boolean(track.unavailable) === flagged) {
-        return track;
-      }
-      changed = true;
-      return flagged ? { ...track, unavailable: true } : stripUnavailable(track);
-    });
-    if (changed) {
-      playerStore.setState({ queue: nextQueue });
-      scheduleQueuePersist(400);
-    }
   },
 };
 
